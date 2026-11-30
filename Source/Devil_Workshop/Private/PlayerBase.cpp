@@ -1570,12 +1570,12 @@ void APlayerBase::TriggerCorridorGameOver()
 	GetWorldTimerManager().SetTimer(
 		GameOverOpenLevelTimerHandle,
 		FTimerDelegate::CreateWeakLambda(this, [this]()
-		{
-			if (IsValid(this))
 			{
-				UGameplayStatics::OpenLevel(this, FName(TEXT("GameOverScene")));
-			}
-		}),
+				if (IsValid(this))
+				{
+					UGameplayStatics::OpenLevel(this, FName(TEXT("GameOverScene")));
+				}
+			}),
 		0.4f,
 		false);
 }
@@ -1595,11 +1595,12 @@ void APlayerBase::ClosePursuitDoor(AActor* DoorActor, USoundBase* DoorCloseSound
 	GetWorldTimerManager().ClearTimer(PursuitDoorRecoveryTimerHandle);
 	PursuitDoorStartLocation = DoorActor->GetActorLocation();
 	PursuitDoorTargetLocation = PursuitDoorStartLocation;
-	PursuitDoorTargetLocation.X = 645.0f;
-	PursuitDoorTargetLocation.Y = -1030.0f;
+	PursuitDoorTargetLocation.X = 659.0f;
+	PursuitDoorTargetLocation.Y = -1008.0f;
+	PursuitDoorTargetLocation.Z = 2398012.0f;
 	PursuitDoorStartRotation = DoorActor->GetActorRotation();
 	PursuitDoorTargetRotation = PursuitDoorStartRotation;
-	PursuitDoorTargetRotation.Yaw = -40.0f;
+	PursuitDoorTargetRotation.Yaw = -35.0f;
 	PursuitDoorCloseElapsed = 0.0f;
 	bPursuitDoorClosing = true;
 	bMonsterDoorHitsPending = true;
@@ -1663,7 +1664,7 @@ void APlayerBase::ToggleCabinetDoor(AActor* DoorActor)
 		bCabinetDoorOpen ? OpenTransform : CabinetDoorClosedTransform,
 		false,
 		nullptr,
-	ETeleportType::TeleportPhysics);
+		ETeleportType::TeleportPhysics);
 
 	USoundBase* DoorSound = bCabinetDoorOpen ? CabinetDoorOpenSound.Get() : CabinetDoorCloseSound.Get();
 	if (DoorSound)
@@ -2248,10 +2249,10 @@ void APlayerBase::ToggleTaskList()
 			if (!Repairable || Repairable->RepairSteps.Num() == 0) continue;
 
 			const bool bLooksLikeRadioRepair = Repairable->RepairSteps.ContainsByPredicate([](const FRepairStep& Step)
-			{
-				return Step.StepId.ToString().Contains(TEXT("Screw"))
-					|| Step.StepId.ToString().Contains(TEXT("Battery"));
-			});
+				{
+					return Step.StepId.ToString().Contains(TEXT("Screw"))
+						|| Step.StepId.ToString().Contains(TEXT("Battery"));
+				});
 			if (bLooksLikeRadioRepair)
 			{
 				ChecklistSteps = Repairable->RepairSteps;
@@ -2320,12 +2321,12 @@ void APlayerBase::ShowPrologueCompleted()
 	GetWorldTimerManager().SetTimer(
 		VictoryOpenLevelTimerHandle,
 		FTimerDelegate::CreateWeakLambda(this, [this]()
-		{
-			if (IsValid(this))
 			{
-				UGameplayStatics::OpenLevel(this, FName(TEXT("VictoryScene")));
-			}
-		}),
+				if (IsValid(this))
+				{
+					UGameplayStatics::OpenLevel(this, FName(TEXT("VictoryScene")));
+				}
+			}),
 		0.4f,
 		false);
 
@@ -2479,13 +2480,6 @@ void APlayerBase::OnAllRepairsCompleted()
 
 	StopRepairInteraction();
 	ShowPrologueCompleted();
-
-	// Aqui você pode adicionar lógica extra:
-	// - Trocar mesh do objeto para versão "reparada"
-	// - Habilitar funcionalidade do objeto (ex.: rádio toca)
-	// - Dar item ao jogador
-	// - Tocar som de sucesso
-	// - Trigger evento de quest
 }
 
 void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -2505,7 +2499,7 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(ClickAction, ETriggerEvent::Completed, this, &APlayerBase::OnClickReleased);
 		EIC->BindAction(ClickAction, ETriggerEvent::Canceled, this, &APlayerBase::OnClickReleased);
 	}
-	else {  }
+	else {}
 
 	if (GoBackAction)
 	{
@@ -2513,13 +2507,13 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(GoBackAction, ETriggerEvent::Completed, this, &APlayerBase::OnGoBackReleased);
 		EIC->BindAction(GoBackAction, ETriggerEvent::Canceled, this, &APlayerBase::OnGoBackReleased);
 	}
-	else {  }
+	else {}
 
 	if (LookAction) { EIC->BindAction(LookAction, ETriggerEvent::Triggered, this, &APlayerBase::OnLook); }
-	else {  }
+	else {}
 
 	if (PauseAction) { EIC->BindAction(PauseAction, ETriggerEvent::Started, this, &APlayerBase::OnPause); }
-	else {  }
+	else {}
 
 	if (InventoryAction)
 	{
@@ -2527,9 +2521,9 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(InventoryAction, ETriggerEvent::Completed, this, &APlayerBase::OnInventoryClose);
 		EIC->BindAction(InventoryAction, ETriggerEvent::Canceled, this, &APlayerBase::OnInventoryClose);
 	}
-	else {  }
+	else {}
 
 	if (InventoryScrollAction) { EIC->BindAction(InventoryScrollAction, ETriggerEvent::Triggered, this, &APlayerBase::OnInventoryScroll); }
-	else {  }
+	else {}
 }
 
