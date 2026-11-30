@@ -1,7 +1,9 @@
 #include "WorkshopFlickerComponent.h"
 
+#include "Components/AudioComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SpotLight.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -11,6 +13,8 @@
 UWorkshopFlickerComponent::UWorkshopFlickerComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+	ActivePulseIntervalMin = PulseIntervalMin;
+	ActivePulseIntervalMax = PulseIntervalMax;
 }
 
 void UWorkshopFlickerComponent::BeginPlay()
@@ -25,6 +29,11 @@ void UWorkshopFlickerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason
 	Super::EndPlay(EndPlayReason);
 }
 
+USpotLightComponent* UWorkshopFlickerComponent::GetSpotlightComponent() const
+{
+	return IsValid(SpotlightActor) ? Cast<USpotLightComponent>(SpotlightActor->GetLightComponent()) : nullptr;
+}
+
 void UWorkshopFlickerComponent::CacheOriginalLighting()
 {
 	if (!BulbMesh && GetOwner())
@@ -37,18 +46,20 @@ void UWorkshopFlickerComponent::CacheOriginalLighting()
 	OriginalEmissiveVectors.Reset();
 	HasEmissiveScalar.Reset();
 	HasEmissiveVector.Reset();
+	bAllBulbMaterialsHaveEmissiveParameter = false;
 
-	if (Spotlight)
+	if (USpotLightComponent* SpotlightComponent = GetSpotlightComponent())
 	{
-		OriginalSpotlightIntensity = Spotlight->Intensity;
-		bOriginalSpotlightVisible = Spotlight->IsVisible();
+		OriginalSpotlightIntensity = SpotlightComponent->Intensity;
+		bOriginalSpotlightVisible = SpotlightComponent->IsVisible();
 	}
-
 	if (!BulbMesh)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("WorkshopFlicker: '%s' nao tem BulbMesh configurado"), *GetNameSafe(GetOwner()));
+
 		return;
 	}
+	bOriginalBulbMeshVisible = BulbMesh->IsVisible();
+	bAllBulbMaterialsHaveEmissiveParameter = BulbMesh->GetNumMaterials() > 0;
 
 	for (int32 MaterialIndex = 0; MaterialIndex < BulbMesh->GetNumMaterials(); ++MaterialIndex)
 	{
@@ -66,14 +77,12 @@ void UWorkshopFlickerComponent::CacheOriginalLighting()
 			&& DynamicMaterial->GetVectorParameterValue(FMaterialParameterInfo(EmissiveVectorParameter), VectorValue);
 		OriginalEmissiveVectors.Add(VectorValue);
 		HasEmissiveVector.Add(bHasVector);
+		if (!bHasScalar && !bHasVector)
+		{
+			bAllBulbMaterialsHaveEmissiveParameter = false;
+		}
 	}
 
-	if (!HasEmissiveScalar.Contains(true) && !HasEmissiveVector.Contains(true))
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("WorkshopFlicker: material de '%s' nao expoe '%s' nem '%s'; o Spot Light ainda pode piscar"),
-			*GetNameSafe(GetOwner()), *EmissiveScalarParameter.ToString(), *EmissiveVectorParameter.ToString());
-	}
 }
 
 void UWorkshopFlickerComponent::StartFlicker(float Duration)
@@ -82,7 +91,29 @@ void UWorkshopFlickerComponent::StartFlicker(float Duration)
 	{
 		return;
 	}
+	BeginFlicker(Duration, false);
+}
 
+void UWorkshopFlickerComponent::StartFlickerUntilStopped()
+{
+	if (!GetWorld())
+	{
+		return;
+	}
+	BeginFlicker(0.0f, true);
+}
+
+void UWorkshopFlickerComponent::StartFlickerUntilStoppedWithInterval(float MinPulseInterval, float MaxPulseInterval)
+{
+	if (!GetWorld())
+	{
+		return;
+	}
+	BeginFlicker(0.0f, true, MinPulseInterval, MaxPulseInterval);
+}
+
+void UWorkshopFlickerComponent::BeginFlicker(float Duration, bool bUntilStopped, float MinPulseInterval, float MaxPulseInterval)
+{
 	if (DynamicMaterials.IsEmpty())
 	{
 		CacheOriginalLighting();
@@ -91,11 +122,19 @@ void UWorkshopFlickerComponent::StartFlicker(float Duration)
 	GetWorld()->GetTimerManager().ClearTimer(PulseTimerHandle);
 	GetWorld()->GetTimerManager().ClearTimer(EndTimerHandle);
 	bIsFlickering = true;
+	bFlickerRunsUntilStopped = bUntilStopped;
+	ActivePulseIntervalMin = MinPulseInterval > 0.0f ? MinPulseInterval : PulseIntervalMin;
+	ActivePulseIntervalMax = MaxPulseInterval > 0.0f
+		? FMath::Max(ActivePulseIntervalMin, MaxPulseInterval)
+		: FMath::Max(ActivePulseIntervalMin, PulseIntervalMax);
 	bFlickerCurrentlyLit = true;
 	FlickerEndTime = GetWorld()->GetTimeSeconds() + Duration;
 	ApplyFlickerState(true);
 	PlayFlickerSound();
-	GetWorld()->GetTimerManager().SetTimer(EndTimerHandle, this, &UWorkshopFlickerComponent::FinishFlicker, Duration, false);
+	if (!bUntilStopped)
+	{
+		GetWorld()->GetTimerManager().SetTimer(EndTimerHandle, this, &UWorkshopFlickerComponent::FinishFlicker, Duration, false);
+	}
 	ToggleFlicker();
 }
 
@@ -110,8 +149,17 @@ void UWorkshopFlickerComponent::StopFlicker()
 	if (bIsFlickering)
 	{
 		bIsFlickering = false;
+		bFlickerRunsUntilStopped = false;
 		ApplyFlickerState(true);
 	}
+	for (UAudioComponent* AudioComponent : ActiveFlickerSounds)
+	{
+		if (IsValid(AudioComponent))
+		{
+			AudioComponent->Stop();
+		}
+	}
+	ActiveFlickerSounds.Reset();
 }
 
 void UWorkshopFlickerComponent::SetRandomEventEnabled(bool bEnabled)
@@ -126,7 +174,7 @@ void UWorkshopFlickerComponent::ToggleFlicker()
 		return;
 	}
 
-	if (GetWorld()->GetTimeSeconds() >= FlickerEndTime)
+	if (!bFlickerRunsUntilStopped && GetWorld()->GetTimeSeconds() >= FlickerEndTime)
 	{
 		FinishFlicker();
 		return;
@@ -139,7 +187,7 @@ void UWorkshopFlickerComponent::ToggleFlicker()
 		PlayFlickerSound();
 	}
 
-	const float Interval = FMath::FRandRange(PulseIntervalMin, FMath::Max(PulseIntervalMin, PulseIntervalMax));
+	const float Interval = FMath::FRandRange(ActivePulseIntervalMin, FMath::Max(ActivePulseIntervalMin, ActivePulseIntervalMax));
 	GetWorld()->GetTimerManager().SetTimer(PulseTimerHandle, this, &UWorkshopFlickerComponent::ToggleFlicker, Interval, false);
 }
 
@@ -156,17 +204,30 @@ void UWorkshopFlickerComponent::FinishFlicker()
 		GetWorld()->GetTimerManager().ClearTimer(EndTimerHandle);
 	}
 	bIsFlickering = false;
+	bFlickerRunsUntilStopped = false;
 	bFlickerCurrentlyLit = true;
 	ApplyFlickerState(true);
+	for (UAudioComponent* AudioComponent : ActiveFlickerSounds)
+	{
+		if (IsValid(AudioComponent))
+		{
+			AudioComponent->Stop();
+		}
+	}
+	ActiveFlickerSounds.Reset();
 }
 
 void UWorkshopFlickerComponent::ApplyFlickerState(bool bLit)
 {
 	const float EmissiveScale = bLit ? 1.0f : EmissiveIntensityWhenOff;
-	if (Spotlight)
+	if (USpotLightComponent* SpotlightComponent = GetSpotlightComponent())
 	{
-		Spotlight->SetVisibility(bLit ? bOriginalSpotlightVisible : false);
-		Spotlight->SetIntensity(bLit ? OriginalSpotlightIntensity : 0.0f);
+		SpotlightComponent->SetVisibility(bLit ? bOriginalSpotlightVisible : false);
+		SpotlightComponent->SetIntensity(bLit ? OriginalSpotlightIntensity : 0.0f);
+	}
+	if (BulbMesh && !bAllBulbMaterialsHaveEmissiveParameter)
+	{
+		BulbMesh->SetVisibility(bLit ? bOriginalBulbMeshVisible : false, true);
 	}
 
 	for (int32 Index = 0; Index < DynamicMaterials.Num(); ++Index)
@@ -200,5 +261,11 @@ void UWorkshopFlickerComponent::PlayFlickerSound()
 		return;
 	}
 	LastFlickerSoundTime = Now;
-	UGameplayStatics::PlaySoundAtLocation(this, FlickerSound, GetOwner()->GetActorLocation(), 1.0f, 1.0f, 0.0f, FlickerAttenuation);
+	UAudioComponent* AudioComponent = UGameplayStatics::SpawnSoundAtLocation(
+		this, FlickerSound, GetOwner()->GetActorLocation(), FRotator::ZeroRotator,
+		FlickerSoundVolume, 1.0f, 0.0f, FlickerAttenuation, nullptr, true);
+	if (AudioComponent)
+	{
+		ActiveFlickerSounds.Add(AudioComponent);
+	}
 }

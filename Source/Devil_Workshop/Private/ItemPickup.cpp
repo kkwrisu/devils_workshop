@@ -23,7 +23,7 @@ bool AItemPickup::TryPickup(APlayerBase* Player)
 {
 	if (!Player || !ItemData || !Player->Inventory)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("ItemPickup '%s': nao deu para pegar (Item Data vazio ou jogador sem inventario)"), *GetName());
+
 		return false;
 	}
 
@@ -32,7 +32,7 @@ bool AItemPickup::TryPickup(APlayerBase* Player)
 
 	Player->PlayPickupSound(PickupSound, GetActorLocation());
 
-	UE_LOG(LogTemp, Warning, TEXT("ItemPickup '%s': item '%s' foi para o inventario"), *GetName(), *ItemData->GetName());
+
 	Destroy();
 	return true;
 }

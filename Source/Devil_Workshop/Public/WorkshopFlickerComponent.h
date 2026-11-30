@@ -5,8 +5,10 @@
 #include "WorkshopFlickerComponent.generated.h"
 
 class UMaterialInstanceDynamic;
+class UAudioComponent;
 class USoundAttenuation;
 class USoundBase;
+class ASpotLight;
 class USpotLightComponent;
 class UStaticMeshComponent;
 
@@ -26,6 +28,12 @@ public:
 	void StartFlicker(float Duration = 2.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "Workshop|Lighting")
+	void StartFlickerUntilStopped();
+
+	UFUNCTION(BlueprintCallable, Category = "Workshop|Lighting")
+	void StartFlickerUntilStoppedWithInterval(float MinPulseInterval, float MaxPulseInterval);
+
+	UFUNCTION(BlueprintCallable, Category = "Workshop|Lighting")
 	void StopFlicker();
 
 	UFUNCTION(BlueprintCallable, Category = "Workshop|Lighting")
@@ -39,7 +47,7 @@ public:
 
 protected:
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Workshop|Lighting")
-	TObjectPtr<USpotLightComponent> Spotlight;
+	TObjectPtr<ASpotLight> SpotlightActor;
 
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Workshop|Lighting")
 	TObjectPtr<UStaticMeshComponent> BulbMesh;
@@ -62,6 +70,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Workshop|Lighting|Audio")
 	TObjectPtr<USoundAttenuation> FlickerAttenuation;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Workshop|Lighting|Audio", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FlickerSoundVolume = 0.8f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Workshop|Lighting|Audio", meta = (ClampMin = "0.0"))
 	float FlickerSoundCooldown = 0.2f;
 
@@ -72,7 +83,9 @@ protected:
 	float PulseIntervalMax = 0.22f;
 
 private:
+	USpotLightComponent* GetSpotlightComponent() const;
 	void CacheOriginalLighting();
+	void BeginFlicker(float Duration, bool bUntilStopped, float MinPulseInterval = -1.0f, float MaxPulseInterval = -1.0f);
 	void ApplyFlickerState(bool bLit);
 	void ToggleFlicker();
 	void FinishFlicker();
@@ -81,16 +94,24 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> DynamicMaterials;
 
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UAudioComponent>> ActiveFlickerSounds;
+
 	TArray<float> OriginalEmissiveScalars;
 	TArray<FLinearColor> OriginalEmissiveVectors;
 	TArray<bool> HasEmissiveScalar;
 	TArray<bool> HasEmissiveVector;
 	float OriginalSpotlightIntensity = 0.0f;
+	float ActivePulseIntervalMin = 0.06f;
+	float ActivePulseIntervalMax = 0.22f;
 	float FlickerEndTime = 0.0f;
 	float LastFlickerSoundTime = -1000.0f;
+	bool bOriginalBulbMeshVisible = true;
+	bool bAllBulbMaterialsHaveEmissiveParameter = false;
 	bool bOriginalSpotlightVisible = true;
 	bool bIsFlickering = false;
 	bool bFlickerCurrentlyLit = true;
+	bool bFlickerRunsUntilStopped = false;
 	FTimerHandle PulseTimerHandle;
 	FTimerHandle EndTimerHandle;
 };

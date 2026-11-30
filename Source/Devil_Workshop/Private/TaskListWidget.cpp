@@ -359,12 +359,7 @@ TSharedRef<SWidget> UTaskListWidget::RebuildWidget()
 			FooterSlot->SetPadding(FMargin(0.0f, 14.0f, 0.0f, 0.0f));
 		}
 
-		UE_LOG(LogTemp, Warning, TEXT("TaskListWidget: quadro montado com %d anotacoes de reparo."), ChecklistEntries.Num());
-	}
-	else if (!WidgetTree)
-	{
-		UE_LOG(LogTemp, Error, TEXT("TaskListWidget: WidgetTree is null during RebuildWidget."));
-	}
 
+	}
 	return Super::RebuildWidget();
 }

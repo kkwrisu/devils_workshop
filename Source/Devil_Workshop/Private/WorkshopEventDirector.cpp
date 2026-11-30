@@ -25,6 +25,15 @@ void AWorkshopEventDirector::BeginPlay()
 	GetWorldTimerManager().SetTimer(InitializationTimerHandle, this, &AWorkshopEventDirector::InitializeDirector, 0.2f, false);
 }
 
+void AWorkshopEventDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (Player)
+	{
+		Player->OnWorkshopAreaTransitionStarted.RemoveDynamic(this, &AWorkshopEventDirector::HandleWorkshopAreaTransitionStarted);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
 void AWorkshopEventDirector::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -54,6 +63,7 @@ void AWorkshopEventDirector::InitializeDirector()
 
 	FindLevelReferences();
 	DiscoverFlickerComponents();
+	Player->OnWorkshopAreaTransitionStarted.AddUniqueDynamic(this, &AWorkshopEventDirector::HandleWorkshopAreaTransitionStarted);
 	LastStableArea = Player->CurrentAreaActor;
 	bInitialized = true;
 
@@ -68,8 +78,7 @@ void AWorkshopEventDirector::InitializeDirector()
 		ScheduleNextEvent(true);
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("WorkshopEvents: inicializado | Player=%s | WindowArea=%s | StartArea=%s | Humanoid=%s | FlickerLights=%d"),
-		*GetNameSafe(Player), *GetNameSafe(WindowArea), *GetNameSafe(WorkshopStartArea), *GetNameSafe(WindowHumanoid), FlickerLights.Num());
+
 }
 
 void AWorkshopEventDirector::FindLevelReferences()
@@ -100,12 +109,15 @@ void AWorkshopEventDirector::DiscoverFlickerComponents()
 	for (AActor* Actor : Actors)
 	{
 		if (!IsValid(Actor)) continue;
-		UWorkshopFlickerComponent* Flicker = Actor->FindComponentByClass<UWorkshopFlickerComponent>();
-		if (Flicker)
+		TArray<UWorkshopFlickerComponent*> ActorFlickers;
+		Actor->GetComponents<UWorkshopFlickerComponent>(ActorFlickers);
+		for (UWorkshopFlickerComponent* Flicker : ActorFlickers)
 		{
+			if (!IsValid(Flicker)) continue;
 			FlickerLights.AddUnique(Flicker);
 		}
 	}
+
 }
 
 AActor* AWorkshopEventDirector::FindActorWithTag(FName Tag) const
@@ -141,6 +153,63 @@ void AWorkshopEventDirector::ScheduleNextEvent(bool bFirstEvent)
 	NextEventAtActiveTime = ActiveGameplayElapsed + Delay;
 }
 
+float AWorkshopEventDirector::GetEventRepeatWeightMultiplier(ERandomWorkshopEvent Event) const
+{
+	int32 PenaltyLevel = 0;
+	switch (Event)
+	{
+	case ERandomWorkshopEvent::AmbientSound:
+		PenaltyLevel = AmbientSoundRepeatPenalty;
+		break;
+	case ERandomWorkshopEvent::EntranceKnock:
+		PenaltyLevel = EntranceKnockRepeatPenalty;
+		break;
+	case ERandomWorkshopEvent::LightFlicker:
+		PenaltyLevel = LightFlickerRepeatPenalty;
+		break;
+	}
+
+	if (PenaltyLevel >= 2)
+	{
+		return 0.0f;
+	}
+	return PenaltyLevel == 1 ? FMath::Clamp(RepeatedEventWeightMultiplier, 0.0f, 1.0f) : 1.0f;
+}
+
+void AWorkshopEventDirector::RegisterRandomEventOccurrence(ERandomWorkshopEvent Event)
+{
+	int32* SelectedPenalty = nullptr;
+	switch (Event)
+	{
+	case ERandomWorkshopEvent::AmbientSound:
+		SelectedPenalty = &AmbientSoundRepeatPenalty;
+		break;
+	case ERandomWorkshopEvent::EntranceKnock:
+		SelectedPenalty = &EntranceKnockRepeatPenalty;
+		break;
+	case ERandomWorkshopEvent::LightFlicker:
+		SelectedPenalty = &LightFlickerRepeatPenalty;
+		break;
+	}
+	if (!SelectedPenalty) return;
+
+	// A different event restores one penalty step; the selected event gains one,
+	// up to level 2 (zero lottery weight).
+	if (Event != ERandomWorkshopEvent::AmbientSound)
+	{
+		AmbientSoundRepeatPenalty = FMath::Max(0, AmbientSoundRepeatPenalty - 1);
+	}
+	if (Event != ERandomWorkshopEvent::EntranceKnock)
+	{
+		EntranceKnockRepeatPenalty = FMath::Max(0, EntranceKnockRepeatPenalty - 1);
+	}
+	if (Event != ERandomWorkshopEvent::LightFlicker)
+	{
+		LightFlickerRepeatPenalty = FMath::Max(0, LightFlickerRepeatPenalty - 1);
+	}
+	*SelectedPenalty = FMath::Min(2, *SelectedPenalty + 1);
+}
+
 void AWorkshopEventDirector::TryRunRandomEvent()
 {
 	if (!bEnableRandomEvents)
@@ -148,6 +217,9 @@ void AWorkshopEventDirector::TryRunRandomEvent()
 		return;
 	}
 	if (!IsValid(Player) || !Player->CanRunWorkshopAmbientEvents()) return;
+
+	// Re-scan at each event roll so late-spawned or newly registered bulb actors are included too.
+	DiscoverFlickerComponents();
 
 	TArray<int32> ValidAmbientIndices;
 	for (int32 Index = 0; Index < AmbientSounds.Num(); ++Index)
@@ -171,27 +243,31 @@ void AWorkshopEventDirector::TryRunRandomEvent()
 
 	TArray<ERandomWorkshopEvent> Options;
 	TArray<float> Weights;
-	if (!ValidAmbientIndices.IsEmpty() && AmbientSoundWeight > 0.0f)
+	const float EffectiveAmbientWeight = AmbientSoundWeight * GetEventRepeatWeightMultiplier(ERandomWorkshopEvent::AmbientSound);
+	const float EffectiveDoorKnockWeight = DoorKnockWeight * GetEventRepeatWeightMultiplier(ERandomWorkshopEvent::EntranceKnock);
+	const float EffectiveLightFlickerWeight = LightFlickerWeight * GetEventRepeatWeightMultiplier(ERandomWorkshopEvent::LightFlicker);
+	if (!ValidAmbientIndices.IsEmpty() && EffectiveAmbientWeight > 0.0f)
 	{
 		Options.Add(ERandomWorkshopEvent::AmbientSound);
-		Weights.Add(AmbientSoundWeight);
+		Weights.Add(EffectiveAmbientWeight);
 	}
-	if (EntranceKnockPoint && EntranceKnockSound && DoorKnockWeight > 0.0f)
+	if (EntranceKnockPoint && EntranceKnockSound && EffectiveDoorKnockWeight > 0.0f)
 	{
 		Options.Add(ERandomWorkshopEvent::EntranceKnock);
-		Weights.Add(DoorKnockWeight);
+		Weights.Add(EffectiveDoorKnockWeight);
 	}
-	if (!ValidFlickerLights.IsEmpty() && LightFlickerWeight > 0.0f)
+	if (!ValidFlickerLights.IsEmpty() && EffectiveLightFlickerWeight > 0.0f)
 	{
 		Options.Add(ERandomWorkshopEvent::LightFlicker);
-		Weights.Add(LightFlickerWeight);
+		Weights.Add(EffectiveLightFlickerWeight);
 	}
+
 
 	float TotalWeight = 0.0f;
 	for (float Weight : Weights) TotalWeight += Weight;
 	if (TotalWeight <= 0.0f)
 	{
-		ScheduleNextEvent(false);
+
 		return;
 	}
 
@@ -203,7 +279,8 @@ void AWorkshopEventDirector::TryRunRandomEvent()
 		if (Roll <= 0.0f) break;
 	}
 
-	switch (Options[ChosenIndex])
+	const ERandomWorkshopEvent ChosenEvent = Options[ChosenIndex];
+	switch (ChosenEvent)
 	{
 	case ERandomWorkshopEvent::AmbientSound:
 		RunAmbientSoundEvent();
@@ -217,6 +294,8 @@ void AWorkshopEventDirector::TryRunRandomEvent()
 	default:
 		break;
 	}
+	RegisterRandomEventOccurrence(ChosenEvent);
+
 
 	ScheduleNextEvent(false);
 }
@@ -251,14 +330,14 @@ void AWorkshopEventDirector::RunAmbientSoundEvent()
 
 	const FWorkshopAmbientSoundEvent& Entry = AmbientSounds[ChosenIndex];
 	UGameplayStatics::PlaySoundAtLocation(this, Entry.Sound, Entry.SoundPoint->GetActorLocation(), 1.0f, 1.0f, 0.0f, AmbientSoundAttenuation);
-	UE_LOG(LogTemp, Log, TEXT("WorkshopEvents: som ambiente '%s' em '%s'"), *GetNameSafe(Entry.Sound), *GetNameSafe(Entry.SoundPoint));
+
 }
 
 void AWorkshopEventDirector::RunEntranceKnockEvent()
 {
 	if (!EntranceKnockPoint || !EntranceKnockSound) return;
 	UGameplayStatics::PlaySoundAtLocation(this, EntranceKnockSound, EntranceKnockPoint->GetActorLocation(), 1.0f, 1.0f, 0.0f, EntranceKnockAttenuation);
-	UE_LOG(LogTemp, Log, TEXT("WorkshopEvents: batida na entrada em '%s'"), *GetNameSafe(EntranceKnockPoint));
+
 }
 
 void AWorkshopEventDirector::RunLightFlickerEvent()
@@ -273,15 +352,16 @@ void AWorkshopEventDirector::RunLightFlickerEvent()
 	}
 	if (Candidates.IsEmpty()) return;
 
-	const int32 Count = FMath::RandRange(1, FMath::Min(2, Candidates.Num()));
+	const int32 Count = FMath::RandRange(1, Candidates.Num());
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		const int32 ChosenIndex = FMath::RandRange(0, Candidates.Num() - 1);
 		UWorkshopFlickerComponent* Chosen = Candidates[ChosenIndex];
 		Candidates.RemoveAtSwap(ChosenIndex);
 		Chosen->StartFlicker(FMath::FRandRange(EventFlickerDurationMin, FMath::Max(EventFlickerDurationMin, EventFlickerDurationMax)));
+
 	}
-	UE_LOG(LogTemp, Log, TEXT("WorkshopEvents: evento de luzes piscando"));
+
 }
 
 bool AWorkshopEventDirector::IsPointInPlayerView(const FVector& Point, AActor* PointActor) const
@@ -318,6 +398,24 @@ bool AWorkshopEventDirector::IsPointInPlayerView(const FVector& Point, AActor* P
 	return !bBlocked;
 }
 
+void AWorkshopEventDirector::HandleWorkshopAreaTransitionStarted(AActor* DestinationArea)
+{
+	if (!IsValid(Player) || Player->IsInCorridor() || !IsValid(DestinationArea)) return;
+
+	const bool bIsWindowDestination = DestinationArea == WindowArea
+		|| DestinationArea->GetName().Contains(TEXT("Pos_Janela"), ESearchCase::IgnoreCase);
+	if (!bIsWindowDestination) return;
+
+	// Roll and reveal the apparition at transition start; the stable-area poll below
+	// only commits the visit and will not perform a second roll for this same arrival.
+	bVisitedWindowSinceStart = true;
+	if (!bWindowHumanoidPresent && !bWindowAppearanceRolledThisCycle)
+	{
+		bWindowAppearanceRolledThisCycle = true;
+		SetWindowHumanoidPresent(FMath::FRand() <= WindowAppearanceChance);
+	}
+}
+
 void AWorkshopEventDirector::UpdateWindowState()
 {
 	if (!IsValid(Player) || Player->IsTransitioning) return;
@@ -345,7 +443,7 @@ void AWorkshopEventDirector::UpdateWindowState()
 		}
 		bVisitedWindowSinceStart = false;
 		bWindowAppearanceRolledThisCycle = false;
-		UE_LOG(LogTemp, Log, TEXT("WorkshopEvents: retorno ao ponto inicial; humanoide presente=%d"), bWindowHumanoidPresent ? 1 : 0);
+
 	}
 }
 
@@ -353,7 +451,7 @@ void AWorkshopEventDirector::SetWindowHumanoidPresent(bool bPresent)
 {
 	if (!WindowHumanoid)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("WorkshopEvents: configure um ator com a tag WindowHumanoid para a aparicao da janela"));
+
 		bWindowHumanoidPresent = false;
 		return;
 	}
@@ -361,7 +459,7 @@ void AWorkshopEventDirector::SetWindowHumanoidPresent(bool bPresent)
 	bWindowHumanoidPresent = bPresent;
 	WindowHumanoid->SetActorEnableCollision(false);
 	WindowHumanoid->SetActorHiddenInGame(!bPresent);
-	UE_LOG(LogTemp, Log, TEXT("WorkshopEvents: humanoide da janela %s"), bPresent ? TEXT("permanece visivel") : TEXT("foi ocultado"));
+
 }
 
 void AWorkshopEventDirector::StartManualLightFlicker(int32 LightIndex, float Duration)

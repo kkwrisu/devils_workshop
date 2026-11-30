@@ -1,6 +1,7 @@
 #include "PlayerBase.h"
 
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -34,7 +35,7 @@
 #include "RepairStep.h"
 #include "TaskListBoard.h"
 #include "TaskListWidget.h"
-#include "PrologueCompletedWidget.h"
+#include "OutcomeScreenWidget.h"
 #include "CorridorReticleWidget.h"
 #include "Monster/MonsterBase.h"
 #include "Engine/EngineTypes.h"
@@ -157,7 +158,7 @@ void APlayerBase::EnforceMinimumQuality()
 	const int32 CurrentLevel = Settings->GetOverallScalabilityLevel();
 	if (CurrentLevel >= MinimumScalabilityLevel) return;
 
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: qualidade geral = %d, abaixo do minimo %d. Ajustando."), CurrentLevel, MinimumScalabilityLevel);
+
 
 	Settings->SetOverallScalabilityLevel(MinimumScalabilityLevel);
 	Settings->ApplyNonResolutionSettings();
@@ -186,8 +187,7 @@ void APlayerBase::BeginPlay()
 					Component->SetMobility(EComponentMobility::Movable);
 				}
 			}
-			UE_LOG(LogTemp, Warning, TEXT("PlayerBase: porta de armario encontrada: '%s' | fechada em %s"),
-				*ActorName, *CabinetDoorClosedTransform.ToHumanReadableString());
+
 		}
 
 		if (ActorName.Contains(TEXT("Armario_Cai"), ESearchCase::IgnoreCase)
@@ -204,22 +204,21 @@ void APlayerBase::BeginPlay()
 					Component->SetCanEverAffectNavigation(true);
 				}
 			}
-			UE_LOG(LogTemp, Warning, TEXT("PlayerBase: armario de queda encontrado: '%s'"), *ActorName);
+
 		}
 	}
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: encontrados %d armarios de queda (Armario_Cai / Armario_Cai_2 ou tag CabinetFall)"), CorridorCabinets.Num());
+
 
 	TArray<AActor*> WorkshopStartAreas;
 	UGameplayStatics::GetAllActorsWithTag(this, FName(TEXT("WorkshopStartPosition")), WorkshopStartAreas);
 	if (!WorkshopStartAreas.IsEmpty())
 	{
 		CurrentAreaActor = WorkshopStartAreas[0];
-		UE_LOG(LogTemp, Warning, TEXT("PlayerBase: area inicial definida pelo marcador '%s'"),
-			*GetNameSafe(CurrentAreaActor));
+
 	}
 	else
 	{
-		UE_LOG(LogTemp, Error, TEXT("PlayerBase: nenhum marcador WorkshopStartPosition encontrado; interacoes da oficina nao terao area inicial"));
+
 	}
 
 	EnforceMinimumQuality();
@@ -241,7 +240,7 @@ void APlayerBase::BeginPlay()
 	InspectionLight->SetVisibility(false);
 
 	InspectionAnchor->SetRelativeLocation(FVector(InspectionDistance, 0.0, 0.0));
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: versao com clique via Enhanced Input na inspecao carregada (margem de borda = %.0f px, blur FStop = %.2f)"), EdgeLookMargin, InspectionBlurFStop);
+
 
 	InitTimeline(MoveTimeline, MoveCurve, MoveLength, 0.57f, 1.03f, true, "OnMoveUpdate", "OnMoveFinished");
 	InitTimeline(CameraFocusTimeline, CameraFocusCurve, CameraFocusLength, 0.35f, 1.0f, false, "OnCameraFocusUpdate", "OnCameraFocusFinished");
@@ -259,7 +258,7 @@ void APlayerBase::BeginPlay()
 			}
 			else
 			{
-				UE_LOG(LogTemp, Warning, TEXT("PlayerBase: DefaultMappingContext nao foi atribuido no Class Defaults."));
+
 			}
 		}
 
@@ -285,12 +284,12 @@ void APlayerBase::BeginPlay()
 			}
 			else
 			{
-				UE_LOG(LogTemp, Error, TEXT("DEBUG: InventoryWidget É NULO!"));
+
 			}
 		}
 		else
 		{
-			UE_LOG(LogTemp, Error, TEXT("DEBUG: InventoryWidgetClass NÃO SETADA no PlayerBase!"));
+
 		}
 	}
 }
@@ -313,21 +312,37 @@ void APlayerBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void APlayerBase::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	if (bPrologueFadeActive && PrologueCompletedWidget)
+	if (bPauseMenuOpen && !UGameplayStatics::IsGamePaused(this))
 	{
-		PrologueFadeElapsed += DeltaTime;
-		const float BackgroundAlpha = FMath::Clamp(PrologueFadeElapsed / PrologueFadeDuration, 0.0f, 1.0f);
-		const float TextAlpha = FMath::Clamp(
-			(PrologueFadeElapsed - PrologueTextFadeDelay) / PrologueTextFadeDuration,
-			0.0f,
-			1.0f);
-		PrologueCompletedWidget->SetFadeProgress(BackgroundAlpha, TextAlpha);
-
-		if (BackgroundAlpha >= 1.0f && TextAlpha >= 1.0f)
+		if (ActivePauseMenuWidget && ActivePauseMenuWidget->IsInViewport())
 		{
-			bPrologueFadeActive = false;
-			UE_LOG(LogTemp, Warning, TEXT("PlayerBase: fade de conclusao terminou; jogo segue em execucao."));
+			ActivePauseMenuWidget->RemoveFromParent();
 		}
+		ActivePauseMenuWidget = nullptr;
+		bPauseMenuOpen = false;
+		bClickHeld = false;
+
+		if (CachedPlayerController && !bCorridorGameOver)
+		{
+			CachedPlayerController->SetIgnoreMoveInput(false);
+			CachedPlayerController->SetIgnoreLookInput(false);
+			if (bIsInCorridor)
+			{
+				CachedPlayerController->bShowMouseCursor = false;
+				UWidgetBlueprintLibrary::SetInputMode_GameOnly(CachedPlayerController);
+			}
+			else
+			{
+				CachedPlayerController->bShowMouseCursor = true;
+				UWidgetBlueprintLibrary::SetInputMode_GameAndUIEx(
+					CachedPlayerController, nullptr, EMouseLockMode::LockAlways, false);
+			}
+		}
+	}
+
+	if (bCorridorGameOver)
+	{
+		return;
 	}
 
 	// A lista bloqueia o controle do jogador sem pausar o restante do mundo.
@@ -460,7 +475,7 @@ void APlayerBase::OnClick()
 
 	bClickHeld = true;
 
-	UE_LOG(LogTemp, Warning, TEXT("OnClick chamado | isInspecting = %d | IsTransitioning = %d"), isInspecting ? 1 : 0, IsTransitioning ? 1 : 0);
+
 
 	if (!CachedPlayerController) return;
 
@@ -469,14 +484,6 @@ void APlayerBase::OnClick()
 		if (!IsTransitioning)
 		{
 			const bool bNearEdge = IsMouseNearScreenEdge();
-
-			float ClickX = 0.f;
-			float ClickY = 0.f;
-			int32 ViewX = 0;
-			int32 ViewY = 0;
-			CachedPlayerController->GetMousePosition(ClickX, ClickY);
-			CachedPlayerController->GetViewportSize(ViewX, ViewY);
-			UE_LOG(LogTemp, Warning, TEXT("Inspecao: clique em (%.0f, %.0f) | viewport = (%d, %d) | perto da borda = %d"), ClickX, ClickY, ViewX, ViewY, bNearEdge ? 1 : 0);
 
 			if (bNearEdge)
 			{
@@ -505,7 +512,7 @@ void APlayerBase::OnClick()
 	}
 	else if (!CachedPlayerController->DeprojectMousePositionToWorld(WorldOrigin, WorldDirection))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Click: falhou o Deproject do mouse"));
+
 		return;
 	}
 
@@ -523,14 +530,21 @@ void APlayerBase::OnClick()
 		FHitResult Hit;
 		if (!GetWorld()->LineTraceSingleByChannel(Hit, WorldOrigin, TraceEnd, ECC_Visibility, Params))
 		{
-			UE_LOG(LogTemp, Warning, TEXT("Click: trace %d não acertou nada"), i);
+
 			break;
 		}
 
 		AActor* HitActor = Hit.GetActor();
 		if (!HitActor) break;
 
-		UE_LOG(LogTemp, Warning, TEXT("Click: trace %d acertou '%s'"), i, *HitActor->GetName());
+
+		// In corridor mode, every world interaction (door, pickup, charger,
+		// inspectable, etc.) uses the same close range as the corridor door.
+		if (bIsInCorridor && Hit.Distance > CorridorDoorInteractionRange
+			&& (HitActor == CabinetDoorActor.Get() || IsCorridorInteractable(HitActor)))
+		{
+			return;
+		}
 
 		const bool bIsWorkshopInteractionTarget = HitActor == CabinetDoorActor.Get()
 			|| Cast<AItemPickup>(HitActor)
@@ -546,8 +560,7 @@ void APlayerBase::OnClick()
 		if (!bIsInCorridor && bIsWorkshopInteractionTarget
 			&& !SharesWorkshopInteractionArea(HitActor, ActiveWorkshopArea))
 		{
-			UE_LOG(LogTemp, Log, TEXT("Click: ignorando '%s'; sem ViewArea correspondente a '%s'"),
-				*HitActor->GetName(), *GetNameSafe(ActiveWorkshopArea));
+
 			Params.AddIgnoredActor(HitActor);
 			bSeekingNavigationMarker = true;
 			continue;
@@ -646,6 +659,12 @@ void APlayerBase::OnClick()
 		}
 		if (HitActor->ActorHasTag("Clickable"))
 		{
+			// Clickable markers are navigation targets only in the workshop view.
+			// In corridor mode they block the trace but never move the player.
+			if (bIsInCorridor)
+			{
+				return;
+			}
 			if (!FallbackClickable) FallbackClickable = HitActor;
 			Params.AddIgnoredActor(HitActor);
 			continue;
@@ -987,6 +1006,11 @@ void APlayerBase::UpdateCorridorReticle()
 
 		if (IsCorridorInteractable(HitActor))
 		{
+			if (Hit.Distance > CorridorDoorInteractionRange)
+			{
+				TargetActor = nullptr;
+				break;
+			}
 			TargetActor = HitActor;
 			break;
 		}
@@ -1003,9 +1027,48 @@ void APlayerBase::UpdateCorridorReticle()
 	CorridorReticleWidget->SetHasInteractableTarget(TargetActor != nullptr);
 }
 
+void APlayerBase::SetWorkshopClickablePawnCollisionIgnored(bool bIgnore)
+{
+	if (bIgnore)
+	{
+		TArray<AActor*> ClickableActors;
+		UGameplayStatics::GetAllActorsWithTag(this, FName(TEXT("Clickable")), ClickableActors);
+
+		for (AActor* ClickableActor : ClickableActors)
+		{
+			if (!IsValid(ClickableActor)) continue;
+
+			TArray<UPrimitiveComponent*> PrimitiveComponents;
+			ClickableActor->GetComponents<UPrimitiveComponent>(PrimitiveComponents);
+			for (UPrimitiveComponent* Primitive : PrimitiveComponents)
+			{
+				if (!IsValid(Primitive)) continue;
+
+				const TWeakObjectPtr<UPrimitiveComponent> Key(Primitive);
+				if (!ClickablePawnCollisionResponses.Contains(Key))
+				{
+					ClickablePawnCollisionResponses.Add(Key, Primitive->GetCollisionResponseToChannel(ECC_Pawn));
+				}
+				Primitive->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+			}
+		}
+		return;
+	}
+
+	for (const TPair<TWeakObjectPtr<UPrimitiveComponent>, ECollisionResponse>& Entry : ClickablePawnCollisionResponses)
+	{
+		if (UPrimitiveComponent* Primitive = Entry.Key.Get())
+		{
+			Primitive->SetCollisionResponseToChannel(ECC_Pawn, Entry.Value);
+		}
+	}
+	ClickablePawnCollisionResponses.Reset();
+}
+
 void APlayerBase::SetCorridorMode(bool bEnable)
 {
 	PauseMovementAudio();
+	SetWorkshopClickablePawnCollisionIgnored(bEnable);
 	if (bIsInCorridor != bEnable)
 	{
 		TArray<AActor*> Chargers;
@@ -1068,9 +1131,43 @@ void APlayerBase::SetCorridorMode(bool bEnable)
 	}
 }
 
+void APlayerBase::NotifyChargersCorridorChaseStarted(AMonsterBase* Monster)
+{
+	if (!IsValid(Monster)) return;
+
+	TArray<AActor*> Chargers;
+	UGameplayStatics::GetAllActorsOfClass(this, ABatteryCharger::StaticClass(), Chargers);
+	for (AActor* Actor : Chargers)
+	{
+		if (ABatteryCharger* Charger = Cast<ABatteryCharger>(Actor))
+		{
+			Charger->HandlePlayerCorridorChaseStarted(this, Monster);
+		}
+	}
+}
+
 bool APlayerBase::TryUseCorridorDoor(AActor* DoorActor)
 {
 	if (!DoorActor || IsTransitioning) return false;
+
+	if (!bIsInCorridor && bPursuitDoorClosedByChase)
+	{
+		if (bPursuitDoorRecoveryLocked) return false;
+		AActor* PhysicalDoor = PursuitDoorActor.Get();
+		if (!IsValid(PhysicalDoor)) PhysicalDoor = DoorActor;
+
+		PhysicalDoor->SetActorLocationAndRotation(
+			PursuitDoorOpenLocation, PursuitDoorOpenRotation, false, nullptr, ETeleportType::TeleportPhysics);
+		PhysicalDoor->SetActorScale3D(PursuitDoorOpenScale);
+		if (PursuitDoorOpenSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, PursuitDoorOpenSound, PhysicalDoor->GetActorLocation());
+		}
+		bPursuitDoorClosedByChase = false;
+		PursuitDoorActor.Reset();
+		PursuitDoorOpenSound = nullptr;
+		return true;
+	}
 
 	const bool bEnteringCorridor = !bIsInCorridor;
 	const FName DestinationTag = bEnteringCorridor
@@ -1080,9 +1177,7 @@ bool APlayerBase::TryUseCorridorDoor(AActor* DoorActor)
 	UGameplayStatics::GetAllActorsWithTag(this, DestinationTag, Destinations);
 	if (Destinations.IsEmpty())
 	{
-		UE_LOG(LogTemp, Error,
-			TEXT("PlayerBase: porta '%s' sem destino. Adicione a tag '%s' ao ator de posição correspondente."),
-			*DoorActor->GetName(), *DestinationTag.ToString());
+
 		return false;
 	}
 
@@ -1177,7 +1272,7 @@ void APlayerBase::SetPartsInteractable(AActor* Parent, bool bInteractable)
 
 void APlayerBase::OnClickReleased()
 {
-	UE_LOG(LogTemp, Warning, TEXT("Click solto"));
+
 
 	bClickHeld = false;
 	bInspectDragging = false;
@@ -1247,7 +1342,7 @@ void APlayerBase::OnInventoryScroll(const FInputActionValue& Value)
 
 void APlayerBase::OnGoBack()
 {
-	UE_LOG(LogTemp, Warning, TEXT("OnGoBack chamado | isInspecting = %d | IsTransitioning = %d"), isInspecting ? 1 : 0, IsTransitioning ? 1 : 0);
+
 
 	if (bIgnoreGoBackUntilReleased) return;
 
@@ -1300,6 +1395,10 @@ void APlayerBase::OnGoBackReleased()
 
 void APlayerBase::MoveToPosition(const FTransform& Target)
 {
+	// Notify level systems before the camera/pawn starts moving, so destination events
+	// can be prepared outside the player's view rather than popping in at arrival.
+	OnWorkshopAreaTransitionStarted.Broadcast(CurrentAreaActor.Get());
+
 	bRestoreLookOffsetOnMoveFinished = false;
 	PendingLookOffset = FRotator::ZeroRotator;
 
@@ -1318,7 +1417,6 @@ void APlayerBase::MoveToPosition(const FTransform& Target)
 	StartRotation = GetActorRotation();
 	TargetLocation = Target.GetLocation();
 	TargetRotation = Target.Rotator();
-	++CameraMoveDebugId;
 	const float MoveDistance = FVector::Distance(StartLocation, TargetLocation);
 	const float TurnAngleDegrees = FMath::RadiansToDegrees(
 		StartRotation.Quaternion().AngularDistance(TargetRotation.Quaternion()));
@@ -1335,20 +1433,6 @@ void APlayerBase::MoveToPosition(const FTransform& Target)
 	{
 		PauseMovementAudio();
 	}
-	UE_LOG(LogTemp, Warning,
-		TEXT("[CameraMove %d] START | Area=%s | Distance=%.1f | Turn=%.1fdeg | Duration=%.2fs | PlayRate=%.3f | StartLoc=%s | TargetLoc=%s | StartRot=%s | TargetRot=%s | CameraWorldRot=%s"),
-		CameraMoveDebugId,
-		CurrentAreaActor ? *CurrentAreaActor->GetName() : TEXT("HistoryOrManual"),
-		MoveDistance,
-		TurnAngleDegrees,
-		EffectiveMoveDuration,
-		TimelinePlayRate,
-		*StartLocation.ToString(),
-		*TargetLocation.ToString(),
-		*StartRotation.ToString(),
-		*TargetRotation.ToString(),
-		*StartCameraWorldRotation.ToString());
-
 	IsTransitioning = true;
 	MoveTimeline.PlayFromStart();
 }
@@ -1373,18 +1457,6 @@ void APlayerBase::OnMoveUpdate(float Alpha)
 	const double Z = FMath::Sin(ClampedAlpha * BobFrequency * UE_DOUBLE_PI) * BobAmplitude;
 	Camera->SetRelativeLocation(DefaultCameraRelativeLocation + FVector(0.0, 0.0, Z));
 
-	UE_LOG(LogTemp, Warning,
-		TEXT("[CameraMove %d] UPDATE | RawAlpha=%.4f | Alpha=%.4f | ActorLoc=%s | ActorRot=%s | InterpRot=%s | CameraRelLoc=%s | CameraWorldRot=%s | InterpCameraWorldRot=%s | BobZ=%.2f"),
-		CameraMoveDebugId,
-		Alpha,
-		ClampedAlpha,
-		*GetActorLocation().ToString(),
-		*GetActorRotation().ToString(),
-		*InterpolatedRotation.ToString(),
-		*Camera->GetRelativeLocation().ToString(),
-		*Camera->GetComponentRotation().ToString(),
-		*InterpolatedCameraWorldRotation.ToString(),
-		Z);
 }
 
 void APlayerBase::OnMoveFinished()
@@ -1405,14 +1477,6 @@ void APlayerBase::OnMoveFinished()
 		SetCorridorMode(bPendingCorridorMode);
 		bChangeCorridorModeAfterMove = false;
 	}
-
-	UE_LOG(LogTemp, Warning,
-		TEXT("[CameraMove %d] FINISHED | ActorLoc=%s | ActorRot=%s | CameraRelLoc=%s | CameraWorldRot=%s"),
-		CameraMoveDebugId,
-		*GetActorLocation().ToString(),
-		*GetActorRotation().ToString(),
-		*Camera->GetRelativeLocation().ToString(),
-		*Camera->GetComponentRotation().ToString());
 
 	IsTransitioning = false;
 }
@@ -1439,7 +1503,11 @@ void APlayerBase::StartMonsterReveal(AMonsterBase* Monster)
 {
 	if (!IsValid(Monster) || !Camera || !bIsInCorridor || IsTransitioning || bIsCameraFocused)
 	{
-		if (IsValid(Monster)) Monster->StartCorridorChase(this);
+		if (IsValid(Monster))
+		{
+			Monster->StartCorridorChase(this);
+			NotifyChargersCorridorChaseStarted(Monster);
+		}
 		return;
 	}
 
@@ -1458,14 +1526,73 @@ void APlayerBase::StartMonsterReveal(AMonsterBase* Monster)
 	IsTransitioning = true;
 	CameraFocusTimeline.SetPlayRate(CameraFocusLength / FMath::Max(MonsterRevealDuration, 0.1f));
 	CameraFocusTimeline.PlayFromStart();
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: revelando monstro; camera virando para o ponto de surgimento"));
+
 }
 
-void APlayerBase::ClosePursuitDoor(AActor* DoorActor, USoundBase* DoorSound)
+void APlayerBase::TriggerCorridorGameOver()
+{
+	if (bCorridorGameOver || !bIsInCorridor || !CachedPlayerController)
+	{
+		return;
+	}
+
+	bCorridorGameOver = true;
+	IsTransitioning = true;
+	CorridorVelocity = FVector::ZeroVector;
+	CorridorTargetYawOffset = 0.0f;
+	CorridorTargetPitchOffset = 0.0f;
+	PauseMovementAudio();
+
+	if (CorridorCollision)
+	{
+		CorridorCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	if (OutcomeScreenWidget)
+	{
+		OutcomeScreenWidget->RemoveFromParent();
+		OutcomeScreenWidget = nullptr;
+	}
+	CachedPlayerController->bShowMouseCursor = false;
+	CachedPlayerController->SetIgnoreMoveInput(true);
+	CachedPlayerController->SetIgnoreLookInput(true);
+	UWidgetBlueprintLibrary::SetInputMode_GameOnly(CachedPlayerController);
+	DisableInput(CachedPlayerController);
+
+	if (CachedPlayerController->PlayerCameraManager)
+	{
+		CachedPlayerController->PlayerCameraManager->StartCameraFade(
+			0.0f, 1.0f, 0.35f, FLinearColor::Black, false, true);
+	}
+
+	// Unload the corridor and the pursuing monster after the fade, then show the
+	// dedicated GameOverScene level and its Widget Blueprint UI.
+	GetWorldTimerManager().SetTimer(
+		GameOverOpenLevelTimerHandle,
+		FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			if (IsValid(this))
+			{
+				UGameplayStatics::OpenLevel(this, FName(TEXT("GameOverScene")));
+			}
+		}),
+		0.4f,
+		false);
+}
+
+void APlayerBase::ClosePursuitDoor(AActor* DoorActor, USoundBase* DoorCloseSound, USoundBase* DoorOpenSound)
 {
 	if (!IsValid(DoorActor) || bPursuitDoorClosing) return;
 
 	PursuitDoorToClose = DoorActor;
+	PursuitDoorActor = DoorActor;
+	PursuitDoorOpenLocation = DoorActor->GetActorLocation();
+	PursuitDoorOpenRotation = DoorActor->GetActorRotation();
+	PursuitDoorOpenScale = DoorActor->GetActorScale3D();
+	PursuitDoorOpenSound = DoorOpenSound;
+	bPursuitDoorClosedByChase = true;
+	bPursuitDoorRecoveryLocked = true;
+	GetWorldTimerManager().ClearTimer(PursuitDoorRecoveryTimerHandle);
 	PursuitDoorStartLocation = DoorActor->GetActorLocation();
 	PursuitDoorTargetLocation = PursuitDoorStartLocation;
 	PursuitDoorTargetLocation.X = 645.0f;
@@ -1477,14 +1604,12 @@ void APlayerBase::ClosePursuitDoor(AActor* DoorActor, USoundBase* DoorSound)
 	bPursuitDoorClosing = true;
 	bMonsterDoorHitsPending = true;
 	PursuitDoorCloseDuration = 0.7f;
-	if (DoorSound)
+	if (DoorCloseSound)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, DoorSound, DoorActor->GetActorLocation());
+		UGameplayStatics::PlaySoundAtLocation(this, DoorCloseSound, DoorActor->GetActorLocation());
 	}
 	ReportGameplayNoise(FName(TEXT("Noise.Event.Door.Close")), 1.0f, 2600.0f);
-	UE_LOG(LogTemp, Warning,
-		TEXT("PlayerBase: porta_corredor fechando durante perseguicao | Location (%.1f, %.1f) -> (645.0, -1030.0) | Yaw %.1f -> -40.0"),
-		PursuitDoorStartLocation.X, PursuitDoorStartLocation.Y, PursuitDoorStartRotation.Yaw);
+
 }
 
 void APlayerBase::UpdatePursuitDoor(float DeltaTime)
@@ -1511,7 +1636,15 @@ void APlayerBase::UpdatePursuitDoor(float DeltaTime)
 		MonsterDoorHitLocation = DoorActor->GetActorLocation();
 		PursuitDoorToClose.Reset();
 		TryStartMonsterDoorHits();
+		GetWorldTimerManager().SetTimer(
+			PursuitDoorRecoveryTimerHandle, this, &APlayerBase::UnlockPursuitDoor,
+			PursuitDoorRecoveryDelay, false);
 	}
+}
+
+void APlayerBase::UnlockPursuitDoor()
+{
+	bPursuitDoorRecoveryLocked = false;
 }
 
 void APlayerBase::ToggleCabinetDoor(AActor* DoorActor)
@@ -1539,7 +1672,7 @@ void APlayerBase::ToggleCabinetDoor(AActor* DoorActor)
 			this, DoorSound, DoorActor->GetActorLocation(), 1.0f, 1.0f, 0.0f, CabinetDoorAttenuation);
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: armario %s instantaneamente"), bCabinetDoorOpen ? TEXT("aberto") : TEXT("fechado"));
+
 }
 
 void APlayerBase::TryStartMonsterDoorHits()
@@ -1555,7 +1688,7 @@ void APlayerBase::TryStartMonsterDoorHits()
 	GetWorldTimerManager().ClearTimer(MonsterDoorHitTimerHandle);
 	GetWorldTimerManager().SetTimer(
 		MonsterDoorHitTimerHandle, this, &APlayerBase::PlayMonsterDoorHit, 0.2f, false);
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: door closed and player returned; monster will hit the door twice"));
+
 }
 
 void APlayerBase::PlayMonsterDoorHit()
@@ -1564,7 +1697,7 @@ void APlayerBase::PlayMonsterDoorHit()
 
 	UGameplayStatics::PlaySoundAtLocation(this, MonsterDoorHitSound, MonsterDoorHitLocation, 0.9f);
 	--MonsterDoorHitsRemaining;
-	UE_LOG(LogTemp, Log, TEXT("PlayerBase: monster hit door | hits remaining=%d"), MonsterDoorHitsRemaining);
+
 
 	if (MonsterDoorHitsRemaining > 0)
 	{
@@ -1636,8 +1769,7 @@ void APlayerBase::CheckMonsterProximityToCabinets(const FVector& MonsterLocation
 				1.0f, 1.0f, 0.0f, CabinetFallAttenuation);
 		}
 		ReportGameplayNoise(FName(TEXT("Noise.Event.Cabinet.Fall")), 1.0f, 2600.0f);
-		UE_LOG(LogTemp, Warning, TEXT("PlayerBase: monstro passou do armario '%s'; queda acionada | Roll %.1f -> %.1f"),
-			*CabinetName, Cabinet.StartRotation.Roll, Cabinet.TargetRotation.Roll);
+
 	}
 }
 
@@ -1702,7 +1834,8 @@ void APlayerBase::OnCameraFocusFinished()
 		CorridorTargetPitchOffset = static_cast<float>(LookPitchOffset);
 		UpdateCameraRotation();
 		RevealMonster->StartCorridorChase(this);
-		UE_LOG(LogTemp, Warning, TEXT("PlayerBase: revelacao concluida; controles restaurados e perseguicao iniciada"));
+		NotifyChargersCorridorChaseStarted(RevealMonster);
+
 		return;
 	}
 
@@ -1725,16 +1858,6 @@ void APlayerBase::StartInspection(AActor* TargetObject)
 {
 	if (!TargetObject || isInspecting) return;
 
-	if (const USceneComponent* TargetRoot = TargetObject->GetRootComponent())
-	{
-		if (TargetRoot->Mobility != EComponentMobility::Movable)
-		{
-			UE_LOG(LogTemp, Warning,
-				TEXT("PlayerBase: '%s' é Inspectable mas não está como Movable. Mude a Mobility para Movable no Details."),
-				*TargetObject->GetName());
-		}
-	}
-
 	InspectionZoomTarget = InspectionDistance;
 
 	InspectedObject = TargetObject;
@@ -1748,7 +1871,7 @@ void APlayerBase::StartInspection(AActor* TargetObject)
 	IsTransitioning = true;
 	bExitingInspection = false;
 	bInspectDragging = false;
-	UE_LOG(LogTemp, Warning, TEXT("Inspecao iniciada: '%s' | blur = %d | FStop = %.2f | distancia = %.0f"), *TargetObject->GetName(), bBlurBackground ? 1 : 0, InspectionBlurFStop, InspectionDistance);
+
 
 	InspectStartLocation = TargetObject->GetActorLocation();
 	InspectStartRotation = TargetObject->GetActorRotation();
@@ -1787,7 +1910,7 @@ void APlayerBase::StartInspection(AActor* TargetObject)
 		TargetObject->GetActorBounds(false, BoundsOrigin, BoundsExtent);
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("Inspecao: bounds origem = %s | extensao = %s | escala do ator = %s"), *BoundsOrigin.ToString(), *BoundsExtent.ToString(), *TargetObject->GetActorScale3D().ToString());
+
 
 	InspectStartCenter = BoundsOrigin;
 	InspectLocalCenterOffset = TargetObject->GetActorQuat().UnrotateVector(BoundsOrigin - InspectStartLocation);
@@ -1853,7 +1976,7 @@ void APlayerBase::ExitInspection()
 		return;
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("ExitInspection chamado"));
+
 
 	// Para reparo ativo ao sair da inspeção
 	if (bIsActivelyRepairing)
@@ -1951,7 +2074,7 @@ void APlayerBase::UpdateInspectionRotation()
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Inspecao: arraste comecou em (%.0f, %.0f)"), MouseX, MouseY);
+
 	}
 
 	LastInspectMousePos = Current;
@@ -1978,7 +2101,7 @@ void APlayerBase::OnInspectUpdate(float Alpha)
 
 void APlayerBase::OnInspectFinished()
 {
-	UE_LOG(LogTemp, Warning, TEXT("OnInspectFinished | saindo = %d"), bExitingInspection ? 1 : 0);
+
 	IsTransitioning = false;
 
 	if (bExitingInspection)
@@ -2058,7 +2181,7 @@ void APlayerBase::ClearInspectionBlur()
 
 void APlayerBase::OnPause()
 {
-	if (bTaskListOpen) return;
+	if (bTaskListOpen || bPauseMenuOpen || UGameplayStatics::IsGamePaused(this)) return;
 
 	if (bInventoryOpen)
 	{
@@ -2071,20 +2194,24 @@ void APlayerBase::OnPause()
 
 	if (!CachedPlayerController) return;
 
+	ActivePauseMenuWidget = nullptr;
 	if (PauseMenuClass)
 	{
 		if (UUserWidget* Widget = CreateWidget<UUserWidget>(CachedPlayerController, PauseMenuClass))
 		{
 			Widget->AddToViewport();
+			ActivePauseMenuWidget = Widget;
 		}
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("PlayerBase: PauseMenuClass não foi atribuída no Class Defaults."));
+
 	}
 
 	CachedPlayerController->bShowMouseCursor = true;
-	UWidgetBlueprintLibrary::SetInputMode_UIOnlyEx(CachedPlayerController, nullptr, EMouseLockMode::DoNotLock, false);
+	UWidgetBlueprintLibrary::SetInputMode_UIOnlyEx(
+		CachedPlayerController, ActivePauseMenuWidget, EMouseLockMode::DoNotLock, true);
+	bPauseMenuOpen = true;
 	UGameplayStatics::SetGamePaused(this, true);
 }
 
@@ -2104,7 +2231,7 @@ void APlayerBase::ToggleTaskList()
 {
 	if (!CachedPlayerController)
 	{
-		UE_LOG(LogTemp, Error, TEXT("TaskList: nao abriu; CachedPlayerController esta nulo."));
+
 		return;
 	}
 
@@ -2138,14 +2265,14 @@ void APlayerBase::ToggleTaskList()
 		TaskListWidget = CreateWidget<UTaskListWidget>(CachedPlayerController, UTaskListWidget::StaticClass());
 		if (!TaskListWidget)
 		{
-			UE_LOG(LogTemp, Error, TEXT("TaskList: CreateWidget falhou."));
+
 			return;
 		}
 		TaskListWidget->InitializeChecklist(ChecklistSteps);
 		TaskListWidget->OnCloseRequested.AddDynamic(this, &APlayerBase::OnTaskListCloseRequested);
-		UE_LOG(LogTemp, Warning, TEXT("TaskList: widget criado: %s"), *GetNameSafe(TaskListWidget));
+
 		TaskListWidget->AddToViewport(100);
-		UE_LOG(LogTemp, Warning, TEXT("TaskList: widget adicionado ao viewport."));
+
 	}
 	else if (bOpening)
 	{
@@ -2155,10 +2282,7 @@ void APlayerBase::ToggleTaskList()
 	bTaskListOpen = !bTaskListOpen;
 	TaskListWidget->SetVisibility(bTaskListOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	TaskListWidget->SetRenderOpacity(1.0f);
-	UE_LOG(LogTemp, Warning, TEXT("TaskList: %s; visibilidade=%s; viewport=%d"),
-		bTaskListOpen ? TEXT("aberta") : TEXT("fechada"),
-		TaskListWidget->GetVisibility() == ESlateVisibility::Visible ? TEXT("Visible") : TEXT("Collapsed"),
-		TaskListWidget->IsInViewport() ? 1 : 0);
+
 	if (bTaskListOpen)
 	{
 		bClickHeld = false;
@@ -2175,34 +2299,36 @@ void APlayerBase::OnTaskListCloseRequested()
 
 void APlayerBase::ShowPrologueCompleted()
 {
-	if (bPrologueCompletionStarted) return;
-	if (!CachedPlayerController)
-	{
-		UE_LOG(LogTemp, Error, TEXT("PlayerBase: nao foi possivel mostrar a conclusao; PlayerController nulo."));
-		return;
-	}
-
-	PrologueCompletedWidget = CreateWidget<UPrologueCompletedWidget>(CachedPlayerController, UPrologueCompletedWidget::StaticClass());
-	if (!PrologueCompletedWidget)
-	{
-		UE_LOG(LogTemp, Error, TEXT("PlayerBase: CreateWidget falhou para a tela de conclusao."));
-		return;
-	}
-
-	PrologueCompletedWidget->AddToViewport(1000);
-	PrologueCompletedWidget->FillViewport();
-	PrologueCompletedWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
-	PrologueCompletedWidget->SetCompletionText(FText::FromString(TEXT("Dia 1 conclu\u00EDdo!")));
-	PrologueCompletedWidget->SetFadeProgress(0.0f, 0.0f);
+	if (bPrologueCompletionStarted || !CachedPlayerController) return;
 
 	bPrologueCompletionStarted = true;
-	bPrologueFadeActive = true;
-	PrologueFadeElapsed = 0.0f;
 	bClickHeld = false;
 	IsTransitioning = true;
+	PauseMovementAudio();
 	CachedPlayerController->bShowMouseCursor = false;
+	CachedPlayerController->SetIgnoreMoveInput(true);
+	CachedPlayerController->SetIgnoreLookInput(true);
 	UWidgetBlueprintLibrary::SetInputMode_GameOnly(CachedPlayerController);
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: tela 'Dia 1 concluido!' adicionada; iniciando fade preto."));
+	DisableInput(CachedPlayerController);
+
+	if (CachedPlayerController->PlayerCameraManager)
+	{
+		CachedPlayerController->PlayerCameraManager->StartCameraFade(
+			0.0f, 1.0f, 0.35f, FLinearColor::Black, false, true);
+	}
+
+	GetWorldTimerManager().SetTimer(
+		VictoryOpenLevelTimerHandle,
+		FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			if (IsValid(this))
+			{
+				UGameplayStatics::OpenLevel(this, FName(TEXT("VictoryScene")));
+			}
+		}),
+		0.4f,
+		false);
+
 }
 
 // --- Novo Sistema de Reparo Data-Driven ---
@@ -2305,7 +2431,7 @@ void APlayerBase::StartRepairInteraction(URepairableComponent* Repairable)
 		RepairableCompletionDelegateSource = CurrentRepairableComponent;
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("PlayerBase: Iniciado reparo em '%s'"), *InspectedObject->GetName());
+
 }
 
 void APlayerBase::StopRepairInteraction()
@@ -2326,12 +2452,12 @@ void APlayerBase::StopRepairInteraction()
 
 	CurrentRepairableComponent = nullptr;
 
-	UE_LOG(LogTemp, Log, TEXT("PlayerBase: Reparo interrompido"));
+
 }
 
 void APlayerBase::OnRepairStepCompleted(const FRepairStep& Step)
 {
-	UE_LOG(LogTemp, Log, TEXT("PlayerBase: Passo de reparo completado: %s"), *Step.StepId.ToString());
+
 	if (TaskListWidget)
 	{
 		TaskListWidget->MarkStepCompleted(Step.StepId);
@@ -2349,7 +2475,7 @@ void APlayerBase::OnAllRepairsCompleted()
 	}
 	RepairableCompletionDelegateSource.Reset();
 
-	UE_LOG(LogTemp, Warning, TEXT("PlayerBase: TODOS OS REPAROS COMPLETOS em '%s'!"), *GetNameSafe(InspectedObject));
+
 
 	StopRepairInteraction();
 	ShowPrologueCompleted();
@@ -2369,7 +2495,7 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 	UEnhancedInputComponent* EIC = Cast<UEnhancedInputComponent>(PlayerInputComponent);
 	if (!EIC)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("PlayerBase: o Input Component não é um EnhancedInputComponent (Project Settings > Input > Default Classes)."));
+
 		return;
 	}
 
@@ -2379,7 +2505,7 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(ClickAction, ETriggerEvent::Completed, this, &APlayerBase::OnClickReleased);
 		EIC->BindAction(ClickAction, ETriggerEvent::Canceled, this, &APlayerBase::OnClickReleased);
 	}
-	else { UE_LOG(LogTemp, Warning, TEXT("PlayerBase: ClickAction não atribuída.")); }
+	else {  }
 
 	if (GoBackAction)
 	{
@@ -2387,13 +2513,13 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(GoBackAction, ETriggerEvent::Completed, this, &APlayerBase::OnGoBackReleased);
 		EIC->BindAction(GoBackAction, ETriggerEvent::Canceled, this, &APlayerBase::OnGoBackReleased);
 	}
-	else { UE_LOG(LogTemp, Warning, TEXT("PlayerBase: GoBackAction não atribuída.")); }
+	else {  }
 
 	if (LookAction) { EIC->BindAction(LookAction, ETriggerEvent::Triggered, this, &APlayerBase::OnLook); }
-	else { UE_LOG(LogTemp, Warning, TEXT("PlayerBase: LookAction não atribuída.")); }
+	else {  }
 
 	if (PauseAction) { EIC->BindAction(PauseAction, ETriggerEvent::Started, this, &APlayerBase::OnPause); }
-	else { UE_LOG(LogTemp, Warning, TEXT("PlayerBase: PauseAction não atribuída.")); }
+	else {  }
 
 	if (InventoryAction)
 	{
@@ -2401,8 +2527,9 @@ void APlayerBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 		EIC->BindAction(InventoryAction, ETriggerEvent::Completed, this, &APlayerBase::OnInventoryClose);
 		EIC->BindAction(InventoryAction, ETriggerEvent::Canceled, this, &APlayerBase::OnInventoryClose);
 	}
-	else { UE_LOG(LogTemp, Warning, TEXT("PlayerBase: InventoryAction não atribuída.")); }
+	else {  }
 
 	if (InventoryScrollAction) { EIC->BindAction(InventoryScrollAction, ETriggerEvent::Triggered, this, &APlayerBase::OnInventoryScroll); }
-	else { UE_LOG(LogTemp, Warning, TEXT("PlayerBase: InventoryScrollAction não atribuída.")); }
+	else {  }
 }
+

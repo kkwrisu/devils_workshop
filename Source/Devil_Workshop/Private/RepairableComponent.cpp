@@ -28,11 +28,6 @@ void URepairableComponent::BeginPlay()
     }
 
     // Validação básica
-    if (RepairSteps.Num() == 0)
-    {
-        UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: Nenhum passo de reparo configurado!"), *GetOwner()->GetName());
-    }
-
     // Cache do mesh para morph targets
     if (!TargetMeshComponent)
     {
@@ -66,15 +61,12 @@ void URepairableComponent::LoadStepsFromDataTable()
         if (Row)
         {
             RepairSteps.Add(*Row);
-			UE_LOG(LogTemp, Warning,
-				TEXT("RepairableComponent [%s]: áudio DataTable | Step=%s | Socket=%s | Start=%s | Complete=%s | WorkLoop=%s"),
-				*GetNameSafe(GetOwner()), *Row->StepId.ToString(), *Row->EffectSocketName.ToString(),
-				*GetNameSafe(Row->StartSound.Get()), *GetNameSafe(Row->CompleteSound.Get()), *GetNameSafe(Row->WorkLoopSound.Get()));
+
         }
     }
 
     // Ordena por StepId se quiser (opcional, DataTable já vem ordenado)
-    UE_LOG(LogTemp, Log, TEXT("RepairableComponent [%s]: Carregados %d passos do DataTable"), *GetOwner()->GetName(), RepairSteps.Num());
+
 }
 
 // Helper: obtém referência ao passo ativo (com verificação)
@@ -308,17 +300,6 @@ void URepairableComponent::UpdateRepairProgress(float DeltaTime)
     }
 }
 
-void URepairableComponent::ForceCompleteCurrentStep()
-{
-    FRepairStep* ActiveStep = GetActiveStepMutable();
-    if (ActiveStep)
-    {
-        ActiveStep->CurrentProgress = 1.0f;
-        ApplyMorphTarget(*ActiveStep, 1.0f);
-        CompleteActiveStep();
-    }
-}
-
 bool URepairableComponent::CanStartStep(FName StepId) const
 {
     for (const FRepairStep& Step : RepairSteps)
@@ -429,7 +410,7 @@ bool URepairableComponent::ArePrerequisitesMet(const FRepairStep& Step) const
         }
         if (!bFound)
         {
-            UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: Pré-requisito '%s' não encontrado para passo '%s'"), *GetOwner()->GetName(), *PrereqId.ToString(), *Step.StepId.ToString());
+
             return false;
         }
     }
@@ -498,8 +479,7 @@ bool URepairableComponent::BeginStep(FName StepId)
             }
             else
             {
-                UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: passo '%s' sem StartSound/StartParticle configurado"),
-                    *GetOwner()->GetName(), *Step.StepId.ToString());
+
             }
 
             // Broadcast
@@ -512,7 +492,7 @@ bool URepairableComponent::BeginStep(FName StepId)
                 CompleteActiveStep();
             }
 
-            UE_LOG(LogTemp, Log, TEXT("RepairableComponent [%s]: Iniciado passo '%s' (%s)"), *GetOwner()->GetName(), *Step.StepId.ToString(), *Step.DisplayName.ToString());
+
             return true;
         }
     }
@@ -556,8 +536,7 @@ void URepairableComponent::CompleteActiveStep()
     }
     else
     {
-        UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: passo '%s' sem CompleteSound/CompleteParticle configurado"),
-            *GetOwner()->GetName(), *CompletedStep.StepId.ToString());
+
     }
 
     StopWorkLoopSound();
@@ -590,7 +569,7 @@ void URepairableComponent::CompleteActiveStep()
     // Broadcast
     OnStepCompleted.Broadcast(CompletedStep);
 
-    UE_LOG(LogTemp, Log, TEXT("RepairableComponent [%s]: Completado passo '%s'"), *GetOwner()->GetName(), *CompletedStep.StepId.ToString());
+
 
     // Avança para próximo
     AdvanceToNextStep();
@@ -610,7 +589,7 @@ void URepairableComponent::AdvanceToNextStep()
 
         // Próximo passo encontrado - mas NÃO inicia automaticamente
         // Espera o jogador clicar novamente com a ferramenta certa
-        UE_LOG(LogTemp, Log, TEXT("RepairableComponent [%s]: Próximo passo disponível: '%s' (requer %s)"), *GetOwner()->GetName(), *Step.StepId.ToString(), *Step.RequiredToolTag.ToString());
+
         return;
     }
 
@@ -622,8 +601,7 @@ void URepairableComponent::AdvanceToNextStep()
     });
     if (PendingStep)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: Ainda há etapas incompletas; reparo não será finalizado. Etapa pendente: '%s'"),
-            *GetOwner()->GetName(), *PendingStep->StepId.ToString());
+
         return;
     }
 
@@ -631,7 +609,7 @@ void URepairableComponent::AdvanceToNextStep()
     bIsFullyRepaired = true;
     OnAllRepairsCompleted.Broadcast();
 
-    UE_LOG(LogTemp, Log, TEXT("RepairableComponent [%s]: REPARO COMPLETO!"), *GetOwner()->GetName());
+
 }
 
 void URepairableComponent::SpawnEffectAtSocket(
@@ -650,8 +628,7 @@ void URepairableComponent::SpawnEffectAtSocket(
     }
     else if (!SocketName.IsNone())
     {
-        UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: socket '%s' ausente; tocando efeito na posição do rádio"),
-            *GetNameSafe(Owner), *SocketName.ToString());
+
         if (MeshComp)
         {
             EffectLocation = MeshComp->GetComponentLocation();
@@ -674,8 +651,7 @@ void URepairableComponent::PlayWorkLoopSound(const FRepairStep& Step)
 {
     if (!Step.WorkLoopSound)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: passo '%s' sem WorkLoopSound configurado"),
-            *GetNameSafe(GetOwner()), *Step.StepId.ToString());
+
         return;
     }
 
@@ -706,8 +682,7 @@ void URepairableComponent::PlayWorkLoopSound(const FRepairStep& Step)
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("RepairableComponent [%s]: não conseguiu iniciar WorkLoopSound do passo '%s'"),
-			*GetNameSafe(GetOwner()), *Step.StepId.ToString());
+
 	}
 }
 

@@ -35,6 +35,7 @@ public:
 	AWorkshopEventDirector();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 	UFUNCTION(BlueprintCallable, Category = "Workshop|Events|Lighting")
@@ -81,10 +82,13 @@ protected:
 	TArray<TObjectPtr<UWorkshopFlickerComponent>> FlickerLights;
 
 	UPROPERTY(EditAnywhere, Category = "Workshop|Events|Lighting", meta = (ClampMin = "0.1"))
-	float EventFlickerDurationMin = 1.0f;
+	float EventFlickerDurationMin = 4.0f;
 
 	UPROPERTY(EditAnywhere, Category = "Workshop|Events|Lighting", meta = (ClampMin = "0.1"))
-	float EventFlickerDurationMax = 2.5f;
+	float EventFlickerDurationMax = 6.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Workshop|Events|Weights", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float RepeatedEventWeightMultiplier = 0.5f;
 
 	UPROPERTY(EditAnywhere, Category = "Workshop|Events|Weights", meta = (ClampMin = "0.0"))
 	float AmbientSoundWeight = 55.0f;
@@ -128,10 +132,14 @@ private:
 	AActor* FindActorNamed(const FString& NameFragment) const;
 	void ScheduleNextEvent(bool bFirstEvent);
 	void TryRunRandomEvent();
+	float GetEventRepeatWeightMultiplier(ERandomWorkshopEvent Event) const;
+	void RegisterRandomEventOccurrence(ERandomWorkshopEvent Event);
 	void RunAmbientSoundEvent();
 	void RunEntranceKnockEvent();
 	void RunLightFlickerEvent();
 	bool IsPointInPlayerView(const FVector& Point, AActor* PointActor) const;
+	UFUNCTION()
+	void HandleWorkshopAreaTransitionStarted(AActor* DestinationArea);
 	void UpdateWindowState();
 	void SetWindowHumanoidPresent(bool bPresent);
 
@@ -148,6 +156,9 @@ private:
 	bool bWindowHumanoidPresent = false;
 	bool bVisitedWindowSinceStart = false;
 	bool bWindowAppearanceRolledThisCycle = false;
+	int32 AmbientSoundRepeatPenalty = 0;
+	int32 EntranceKnockRepeatPenalty = 0;
+	int32 LightFlickerRepeatPenalty = 0;
 	double ActiveGameplayElapsed = 0.0;
 	double NextEventAtActiveTime = 0.0;
 	FTimerHandle InitializationTimerHandle;

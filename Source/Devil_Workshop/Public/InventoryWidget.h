@@ -17,10 +17,13 @@ class UTexture;
 class UMaterial;
 class USceneCaptureComponent2D;
 class UPointLightComponent;
+class USphereReflectionCaptureComponent;
+class USkyLightComponent;
 class UBackgroundBlur;
 class SWidget;
 class AActor;
 class UStaticMesh;
+class UTextureCube;
 class USkeletalMeshComponent;
 class UItemData;
 
@@ -30,11 +33,16 @@ class UInventoryWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	UInventoryWidget(const FObjectInitializer& ObjectInitializer);
+
 	UPROPERTY(BlueprintReadOnly, Category = "Inventario")
 	TObjectPtr<UInventoryComponent> Inventory;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Inventario|Preview3D")
 	TObjectPtr<UMaterial> PreviewBaseMaterial;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventario|Preview3D")
+	TObjectPtr<UTextureCube> PreviewReflectionCubemap;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventario|Preview3D")
 	bool bUse3DPreview = true;
@@ -102,6 +110,15 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<AActor>> PreviewActors;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> PreviewReflectionActor;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USphereReflectionCaptureComponent> PreviewReflectionCapture;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USkyLightComponent> PreviewSkyLight;
 
 	UPROPERTY()
 	TArray<TObjectPtr<USkeletalMeshComponent>> PreviewSkeletalMeshComponents;

@@ -111,10 +111,6 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Monster|Audio|Footsteps", meta = (ClampMin = "50.0"))
     float MonsterFootstepStrideDistance = 190.0f;
 
-    // Draws the monster's actual collision capsule while playing, for placement/navigation debugging.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Monster|Debug")
-    bool bDrawDebugHitbox = true;
-
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Monster|Navigation", meta = (ClampMin = "50.0"))
     float ChaseObstacleProbeDistance = 350.0f;
 
@@ -228,8 +224,6 @@ protected:
     bool bCorridorChaseMode = false;
     bool bCorridorChaseActive = false;
     float CorridorHazardCheckElapsed = 0.0f;
-    float CorridorMovementDebugElapsed = 0.0f;
-    float CorridorMovementDebugTimeRemaining = 0.0f;
     float CorridorChaseRepathElapsed = 0.0f;
     float CorridorChaseRetryElapsed = 0.0f;
     float CorridorBehindRepathCooldown = 0.0f;

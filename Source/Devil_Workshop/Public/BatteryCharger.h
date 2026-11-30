@@ -43,6 +43,7 @@ public:
 
 	// Chamado pelo PlayerBase ao concluir entrada/saída do corredor.
 	void HandlePlayerCorridorChanged(APlayerBase* Player, bool bEnteredCorridor);
+	void HandlePlayerCorridorChaseStarted(APlayerBase* Player, AMonsterBase* Monster);
 	void HandlePlayerExitingThroughDoor(APlayerBase* Player, AActor* DoorActor);
 	bool IsPursuingPlayer(const APlayerBase* Player) const;
 
@@ -105,6 +106,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Carregador|Encontro|Audio")
 	TObjectPtr<USoundBase> PursuitDoorCloseSound;
 
+	UPROPERTY(EditAnywhere, Category = "Carregador|Encontro|Audio")
+	TObjectPtr<USoundBase> PursuitDoorOpenSound;
+
 	UPROPERTY(EditAnywhere, Category = "Carregador|Audio|Ruido", meta = (ClampMin = "0.1"))
 	float ChargingNoiseInterval = 2.0f;
 
@@ -126,10 +130,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Carregador|Encontro")
 	FName MonsterSpawnPointTag = FName(TEXT("CorridorMonsterSpawnPoint"));
 
+	UPROPERTY(EditAnywhere, Category = "Carregador|Encontro|Luzes")
+	FName CorridorFlickerLightTag = FName(TEXT("CorridorFlickerLight"));
+
 private:
 	void FinishCharging();
 	void HandleChargingAudioFinished(UAudioComponent* FinishedComponent);
 	void SpawnCorridorMonster(APlayerBase* Player);
+	void SetCorridorLightsFlickering(bool bEnabled);
 	void ReportHearingNoise(FName EventTag, float Loudness, float MaxRange);
 
 	EChargerState State = EChargerState::Empty;

@@ -9,6 +9,18 @@ class UStaticMesh;
 class USkeletalMesh;
 class UMaterialInterface;
 
+USTRUCT(BlueprintType)
+struct FItemPreviewMorphTarget
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item|Preview")
+	FName MorphTargetName = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item|Preview")
+	float Value = 1.0f;
+};
+
 UCLASS(BlueprintType)
 class UItemData : public UPrimaryDataAsset
 {
@@ -33,6 +45,10 @@ public:
 	/** Optional skeletal mesh used by the inventory 3D preview. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item|Preview")
 	TObjectPtr<USkeletalMesh> InspectSkeletalMesh;
+
+	/** Morph targets applied to the skeletal preview, allowing a sub-part to be shown in its inventory pose. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item|Preview")
+	TArray<FItemPreviewMorphTarget> InspectMorphTargets;
 
 	/** Optional per-slot material overrides for either inspect mesh. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item|Preview")

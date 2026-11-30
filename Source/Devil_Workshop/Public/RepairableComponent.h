@@ -50,10 +50,6 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Reparo")
     void UpdateRepairProgress(float DeltaTime);
 
-    /** Força completar o passo ativo (para debug/teste) */
-    UFUNCTION(BlueprintCallable, Category = "Reparo")
-    void ForceCompleteCurrentStep();
-
     /** Verifica se um passo específico pode ser iniciado */
     UFUNCTION(BlueprintPure, Category = "Reparo")
     bool CanStartStep(FName StepId) const;

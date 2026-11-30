@@ -17,7 +17,6 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
-#include "DrawDebugHelpers.h"
 #include "NavigationSystem.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "Monsters/MonsterTypes.h"
@@ -46,9 +45,6 @@ AMonsterBase::AMonsterBase()
 	GetCapsuleComponent()->SetCapsuleSize(20.0f, 70.0f);
 	GetCharacterMovement()->NavAgentProps.AgentRadius = 20.0f;
 	GetCharacterMovement()->NavAgentProps.AgentHeight = 140.0f;
-	GetCharacterMovement()->SetAvoidanceEnabled(true);
-	GetCharacterMovement()->AvoidanceConsiderationRadius = 350.0f;
-	GetCharacterMovement()->AvoidanceWeight = 0.5f;
 
     // Capsule
     GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
@@ -76,12 +72,7 @@ void AMonsterBase::BeginPlay()
 	GetCharacterMovement()->SetAvoidanceEnabled(true);
 	GetCharacterMovement()->AvoidanceConsiderationRadius = 350.0f;
 	GetCharacterMovement()->AvoidanceWeight = 0.5f;
-	UE_LOG(LogTemp, Warning,
-		TEXT("MonsterBase '%s': spawn diagnostics | pos=%s | capsule radius=%.1f halfHeight=%.1f | nav agent radius=%.1f height=%.1f | controller=%s"),
-		*GetName(), *GetActorLocation().ToString(),
-		GetCapsuleComponent()->GetScaledCapsuleRadius(), GetCapsuleComponent()->GetScaledCapsuleHalfHeight(),
-		GetCharacterMovement()->NavAgentProps.AgentRadius, GetCharacterMovement()->NavAgentProps.AgentHeight,
-		*GetNameSafe(GetController()));
+
 
     // Initialize gameplay tags (only once)
     static bool bTagsInitialized = false;
@@ -138,16 +129,6 @@ void AMonsterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void AMonsterBase::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
-
-	if (bDrawDebugHitbox && GetCapsuleComponent() && GetWorld())
-	{
-		float CapsuleRadius = 0.0f;
-		float CapsuleHalfHeight = 0.0f;
-		GetCapsuleComponent()->GetScaledCapsuleSize(CapsuleRadius, CapsuleHalfHeight);
-		const FColor HitboxColor = bCorridorChaseActive ? FColor::Red : FColor::Yellow;
-		DrawDebugCapsule(GetWorld(), GetCapsuleComponent()->GetComponentLocation(), CapsuleHalfHeight,
-			CapsuleRadius, GetCapsuleComponent()->GetComponentQuat(), HitboxColor, false, 0.0f, 0, 2.5f);
-	}
 
 	if (bHasLastMonsterFootstepLocation)
 	{
@@ -209,24 +190,6 @@ void AMonsterBase::Tick(float DeltaTime)
 				}
 			}
 
-			if (CorridorMovementDebugTimeRemaining > 0.0f)
-			{
-				CorridorMovementDebugElapsed += DeltaTime;
-				if (CorridorMovementDebugElapsed >= 1.0f)
-				{
-					CorridorMovementDebugElapsed = 0.0f;
-					CorridorMovementDebugTimeRemaining -= 1.0f;
-					const AMonsterAIController* ChaseAIController = Cast<AMonsterAIController>(GetController());
-					const UCharacterMovementComponent* Movement = GetCharacterMovement();
-					UE_LOG(LogTemp, Warning,
-						TEXT("MonsterChaseDiag: pos=%s vel=%s speed=%.1f mode=%d pathStatus=%d target=%s"),
-						*GetActorLocation().ToString(), *GetVelocity().ToString(), GetVelocity().Size(),
-						Movement ? static_cast<int32>(Movement->MovementMode) : -1,
-						ChaseAIController ? static_cast<int32>(ChaseAIController->GetMoveStatus()) : -1,
-						*GetNameSafe(PerceivedTarget));
-				}
-			}
-
 			CorridorHazardCheckElapsed += DeltaTime;
 			if (CorridorHazardCheckElapsed >= 0.15f)
 			{
@@ -234,6 +197,36 @@ void AMonsterBase::Tick(float DeltaTime)
 				if (APlayerBase* Player = Cast<APlayerBase>(PerceivedTarget))
 				{
 					Player->CheckMonsterProximityToCabinets(GetActorLocation());
+				}
+			}
+
+			if (APlayerBase* Player = Cast<APlayerBase>(PerceivedTarget))
+			{
+				UCapsuleComponent* PlayerCapsule = Player->CorridorCollision;
+				UCapsuleComponent* MonsterCapsule = GetCapsuleComponent();
+				if (Player->IsInCorridor() && PlayerCapsule && MonsterCapsule
+					&& PlayerCapsule->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
+				{
+					const FVector Separation = MonsterCapsule->GetComponentLocation() - PlayerCapsule->GetComponentLocation();
+					const float ContactRadius = MonsterCapsule->GetScaledCapsuleRadius()
+						+ PlayerCapsule->GetScaledCapsuleRadius();
+					const float ContactHalfHeight = MonsterCapsule->GetScaledCapsuleHalfHeight()
+						+ PlayerCapsule->GetScaledCapsuleHalfHeight();
+					if (Separation.SizeSquared2D() <= FMath::Square(ContactRadius)
+						&& FMath::Abs(Separation.Z) <= ContactHalfHeight)
+					{
+						bCorridorChaseActive = false;
+						if (AAIController* ChaseController = Cast<AAIController>(GetController()))
+						{
+							ChaseController->StopMovement();
+						}
+						GetCharacterMovement()->StopMovementImmediately();
+						GetCharacterMovement()->DisableMovement();
+						MonsterCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+						SetActorTickEnabled(false);
+						Player->TriggerCorridorGameOver();
+						return;
+					}
 				}
 			}
 		}
@@ -314,8 +307,7 @@ void AMonsterBase::BuildNavigationGraph()
         }
     }
 
-    UE_LOG(LogTemp, Log, TEXT("MonsterBase: Built patrol graph from tag '%s' with %d points"),
-        *MonsterPatrolNodeTag.ToString(), NavigationNodes.Num());
+
 }
 
 void AMonsterBase::PrepareCorridorReveal()
@@ -339,12 +331,12 @@ void AMonsterBase::PrepareCorridorReveal()
 	}
 	else
 	{
-		UE_LOG(LogTemp, Error, TEXT("MonsterBase '%s': sem AIController após spawn; não pode iniciar perseguição"), *GetName());
+
 	}
 
 	GetCharacterMovement()->DisableMovement();
 	SetMonsterState(EMonsterState::Idle);
-	UE_LOG(LogTemp, Warning, TEXT("MonsterBase '%s': aguardando fim da revelacao antes de perseguir"), *GetName());
+
 }
 
 void AMonsterBase::StartCorridorChase(AActor* TargetActor)
@@ -357,16 +349,13 @@ void AMonsterBase::StartCorridorChase(AActor* TargetActor)
 	AAIController* MonsterController = Cast<AAIController>(GetController());
 	if (!MonsterController)
 	{
-		UE_LOG(LogTemp, Error, TEXT("MonsterBase '%s': StartCorridorChase falhou; controller atual='%s'"),
-			*GetName(), *GetNameSafe(GetController()));
+
 		return;
 	}
 
 	bCorridorChaseMode = true;
 	bCorridorChaseActive = true;
 	CorridorHazardCheckElapsed = 0.15f;
-	CorridorMovementDebugElapsed = 0.0f;
-	CorridorMovementDebugTimeRemaining = 6.0f;
 	CorridorChaseRepathElapsed = 0.0f;
 	CorridorChaseRetryElapsed = 0.0f;
 	CorridorBehindRepathCooldown = 0.0f;
@@ -408,8 +397,7 @@ bool AMonsterBase::UpdateCorridorChaseMoveRequest()
 	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (!ChaseController || !IsValid(PerceivedTarget) || !NavSystem)
 	{
-		UE_LOG(LogTemp, Error, TEXT("MonsterChaseDiag: MoveToLocation failed before request | controller=%s target=%s nav=%d"),
-			*GetNameSafe(ChaseController), *GetNameSafe(PerceivedTarget), NavSystem ? 1 : 0);
+
 		return false;
 	}
 
@@ -420,22 +408,12 @@ bool AMonsterBase::UpdateCorridorChaseMoveRequest()
 	const bool bGoalProjects = NavSystem->ProjectPointToNavigation(PerceivedTarget->GetActorLocation(), ProjectedGoal, ProjectionExtent);
 	if (!bMonsterProjects || !bGoalProjects)
 	{
-		UE_LOG(LogTemp, Error,
-			TEXT("MonsterChaseDiag: MoveToLocation skipped | monsterProjected=%d at %s | goalProjected=%d at %s"),
-			bMonsterProjects ? 1 : 0, *ProjectedMonster.Location.ToString(),
-			bGoalProjects ? 1 : 0, *ProjectedGoal.Location.ToString());
+
 		return false;
 	}
 
 	const EPathFollowingRequestResult::Type MoveResult = ChaseController->MoveToLocation(
 		ProjectedGoal.Location, 70.0f, true, true, false, false, nullptr, false);
-	const TCHAR* MoveResultName = MoveResult == EPathFollowingRequestResult::RequestSuccessful ? TEXT("Accepted")
-		: MoveResult == EPathFollowingRequestResult::AlreadyAtGoal ? TEXT("AlreadyAtGoal") : TEXT("Failed");
-	UE_LOG(LogTemp, Warning,
-		TEXT("MonsterChaseDiag: MoveToLocation=%s | monster=%s projected=%s | target=%s projected=%s | partialPaths=off | controller=%s"),
-		MoveResultName, *GetActorLocation().ToString(), *ProjectedMonster.Location.ToString(),
-		*PerceivedTarget->GetActorLocation().ToString(), *ProjectedGoal.Location.ToString(), *GetNameSafe(ChaseController));
-
 	LastCorridorChaseGoalLocation = ProjectedGoal.Location;
 	bHasCorridorChaseGoal = true;
 	return MoveResult != EPathFollowingRequestResult::Failed;
@@ -489,9 +467,7 @@ void AMonsterBase::ProbeForCorridorObstacle()
 	if (!bShouldRepath) return;
 
 	CorridorObstacleRepathCooldown = 0.25f;
-	UE_LOG(LogTemp, Warning,
-		TEXT("MonsterChaseDiag: obstacle ahead | actor=%s distance=%.1f normal=%s; recalculating full NavMesh path"),
-		*GetNameSafe(Hit.GetActor()), Hit.Distance, *Hit.ImpactNormal.ToString());
+
 	UpdateCorridorChaseMoveRequest();
 }
 
@@ -561,8 +537,7 @@ void AMonsterBase::SetMonsterState(EMonsterState NewState)
         }
     }
 
-    UE_LOG(LogTemp, Log, TEXT("MonsterBase: State changed %s -> %s"),
-        *UEnum::GetValueAsString(OldState), *UEnum::GetValueAsString(NewState));
+
 }
 
 void AMonsterBase::HandleStateTransition(EMonsterState FromState, EMonsterState ToState)
@@ -707,9 +682,7 @@ void AMonsterBase::OnTargetPerceived(AActor* Actor, FAIStimulus Stimulus)
         {
 			const FVector ToPlayer = (Actor->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 			const bool bPlayerIsBehind = FVector::DotProduct(GetActorForwardVector(), ToPlayer) < 0.0f;
-			UE_LOG(LogTemp, Warning,
-				TEXT("MonsterBase: player perceived during corridor chase via %s | behind=%d | strength=%.1f"),
-				*Stimulus.Type.Name.ToString(), bPlayerIsBehind ? 1 : 0, Stimulus.Strength);
+
 			if (bPlayerIsBehind && CorridorBehindRepathCooldown <= 0.0f)
 			{
 				CorridorBehindRepathCooldown = 0.75f;
@@ -719,8 +692,7 @@ void AMonsterBase::OnTargetPerceived(AActor* Actor, FAIStimulus Stimulus)
 			return;
 		}
 
-		UE_LOG(LogTemp, Log, TEXT("MonsterBase: Player perceived via %s (Strength: %.1f)"),
-			*Stimulus.Type.Name.ToString(), Stimulus.Strength);
+
 
         // State transitions based on perception
         switch (CurrentState)
@@ -768,7 +740,7 @@ void AMonsterBase::OnTargetLost(AActor* Actor)
 
 void AMonsterBase::OnPlayerUsedCamera_Implementation(AActor* CameraActor)
 {
-    UE_LOG(LogTemp, Log, TEXT("MonsterBase: Player used camera %s"), CameraActor ? *CameraActor->GetName() : TEXT("NULL"));
+
 
     if (CurrentState == EMonsterState::Peeking || CurrentState == EMonsterState::Investigate)
     {
@@ -780,7 +752,7 @@ void AMonsterBase::OnPlayerUsedCamera_Implementation(AActor* CameraActor)
 
 void AMonsterBase::OnPlayerClosedDoor_Implementation(AActor* DoorActor)
 {
-    UE_LOG(LogTemp, Log, TEXT("MonsterBase: Player closed door %s"), DoorActor ? *DoorActor->GetName() : TEXT("NULL"));
+
 
     if (CurrentState == EMonsterState::Peeking)
     {
@@ -802,7 +774,7 @@ void AMonsterBase::OnPlayerMadeNoise_Implementation(const FNoiseEvent& NoiseEven
     const float EffectiveRange = NoiseEvent.HearRange * FMath::Max(0.1f, NoiseEvent.Loudness);
     if (FVector::DistSquared(GetActorLocation(), NoiseEvent.Location) > FMath::Square(EffectiveRange)) return;
 
-    UE_LOG(LogTemp, Log, TEXT("MonsterBase: Heard noise %s at %s"), *NoiseTagName.ToString(), *NoiseEvent.Location.ToString());
+
 
     bInvestigatingNoise = true;
     ++NoiseEventsSinceQuiet;
@@ -858,7 +830,7 @@ void AMonsterBase::OnQuietPeriodElapsed()
 
 void AMonsterBase::OnPlayerStaredAtPeeker_Implementation()
 {
-    UE_LOG(LogTemp, Log, TEXT("MonsterBase: Player stared at Peeker"));
+
 
     if (CurrentState == EMonsterState::Peeking)
     {
@@ -870,7 +842,7 @@ void AMonsterBase::OnPlayerStaredAtPeeker_Implementation()
 
 void AMonsterBase::PerformJumpscare_Implementation()
 {
-    UE_LOG(LogTemp, Warning, TEXT("MonsterBase: JUMPSCARE!"));
+
 
     OnJumpscare.Broadcast(this);
 

@@ -13,7 +13,6 @@
 #include "TimerManager.h"
 #include "Sound/SoundBase.h"
 #include "Engine/World.h"
-#include "DrawDebugHelpers.h"
 #include "Camera/CameraComponent.h"
 #include "AIController.h"
 
@@ -93,8 +92,7 @@ void APeeker::StartPeeking(AActor* PlayerNode)
 
     FindAvailablePeekSocket(PlayerNode);
 
-    UE_LOG(LogTemp, Log, TEXT("Peeker: Starting peek at %s on node %s"),
-        CurrentPeekSocket.IsNone() ? TEXT("fallback position") : *CurrentPeekSocket.ToString(), *PlayerNode->GetName());
+
 
     UStaticMeshComponent* MeshComp = PlayerNode->FindComponentByClass<UStaticMeshComponent>();
     if (!CurrentPeekSocket.IsNone() && MeshComp && MeshComp->DoesSocketExist(CurrentPeekSocket))
@@ -416,7 +414,7 @@ void APeeker::PlayHideMontage()
 
 void APeeker::PerformJumpscare_Implementation()
 {
-    UE_LOG(LogTemp, Warning, TEXT("Peeker: JUMPSCARE!"));
+
 
     OnJumpscare.Broadcast(this);
 
@@ -433,7 +431,7 @@ void APeeker::PerformJumpscare_Implementation()
 
 void APeeker::OnPlayerUsedCamera_Implementation(AActor* CameraActor)
 {
-    UE_LOG(LogTemp, Log, TEXT("Peeker: Player used security camera %s"), CameraActor ? *CameraActor->GetName() : TEXT("NULL"));
+
 
     if (bIsPeeking || CurrentState == EMonsterState::Investigate)
     {
@@ -454,7 +452,7 @@ void APeeker::OnPlayerUsedCamera_Implementation(AActor* CameraActor)
 
 void APeeker::OnPlayerClosedDoor_Implementation(AActor* DoorActor)
 {
-    UE_LOG(LogTemp, Log, TEXT("Peeker: Player closed door %s"), DoorActor ? *DoorActor->GetName() : TEXT("NULL"));
+
 
     if (bIsPeeking && PeekTargetNode == DoorActor)
     {
@@ -476,7 +474,7 @@ void APeeker::OnPlayerMadeNoise_Implementation(const FNoiseEvent& NoiseEvent)
 
 void APeeker::OnPlayerStaredAtPeeker_Implementation()
 {
-    UE_LOG(LogTemp, Log, TEXT("Peeker: Player stared at us!"));
+
 
     if (bIsPeeking)
     {

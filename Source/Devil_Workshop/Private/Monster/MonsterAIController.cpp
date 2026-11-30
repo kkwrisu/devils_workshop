@@ -126,16 +126,16 @@ void AMonsterAIController::StartBehaviorTree()
         if (BlackboardComponent->InitializeBlackboard(*BB))
         {
             BehaviorTreeComponent->StartTree(*BT);
-            UE_LOG(LogTemp, Log, TEXT("MonsterAIController: Behavior Tree started"));
+
         }
         else
         {
-            UE_LOG(LogTemp, Error, TEXT("MonsterAIController: Failed to initialize Blackboard"));
+
         }
     }
     else
     {
-        UE_LOG(LogTemp, Warning, TEXT("MonsterAIController: No Behavior Tree or Blackboard assigned"));
+
     }
 }
 

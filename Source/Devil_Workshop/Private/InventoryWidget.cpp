@@ -17,6 +17,8 @@
 #include "Styling/SlateBrush.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SphereReflectionCaptureComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -26,14 +28,27 @@
 #include "Components/MeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "Engine/Texture.h"
+#include "Engine/TextureCube.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Styling/CoreStyle.h"
 #include "GameFramework/Actor.h"
 #include "InventoryComponent.h"
 #include "ItemData.h"
 #include "InventoryTypes.h"
+
+UInventoryWidget::UInventoryWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	static ConstructorHelpers::FObjectFinder<UTextureCube> PreviewCubemapFinder(
+		TEXT("/Engine/MapTemplates/Sky/DaylightAmbientCubemap.DaylightAmbientCubemap"));
+	if (PreviewCubemapFinder.Succeeded())
+	{
+		PreviewReflectionCubemap = PreviewCubemapFinder.Object;
+	}
+}
 
 TSharedRef<SWidget> UInventoryWidget::RebuildWidget()
 {
@@ -152,7 +167,7 @@ void UInventoryWidget::NativeConstruct()
 	Super::NativeConstruct();
 	bUse3DPreview = true;
 
-	UE_LOG(LogTemp, Warning, TEXT("InventoryWidget: NativeConstruct | ItemsWrapBox = %d"), ItemsWrapBox ? 1 : 0);
+
 
 	InitializePreviewSystem();
 
@@ -328,6 +343,52 @@ void UInventoryWidget::InitializePreviewSystem()
 	PreviewRenderTargets.SetNum(MaxPreviewSlots);
 	PreviewCaptureBaseLocations.SetNum(MaxPreviewSlots);
 
+	if (!PreviewReflectionActor)
+	{
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Name = TEXT("InventoryPreviewReflectionActor");
+		SpawnParams.ObjectFlags |= RF_Transient;
+		PreviewReflectionActor = GetWorld()->SpawnActor<AActor>(FVector(0.0f, 0.0f, -10000.0f), FRotator::ZeroRotator, SpawnParams);
+		if (PreviewReflectionActor)
+		{
+			PreviewReflectionActor->SetActorEnableCollision(false);
+			PreviewReflectionActor->SetActorTickEnabled(false);
+
+			USceneComponent* ReflectionRoot = NewObject<USceneComponent>(PreviewReflectionActor, TEXT("InventoryPreviewReflectionRoot"));
+			PreviewReflectionActor->SetRootComponent(ReflectionRoot);
+			PreviewReflectionActor->AddInstanceComponent(ReflectionRoot);
+			ReflectionRoot->SetMobility(EComponentMobility::Static);
+			ReflectionRoot->RegisterComponent();
+
+			PreviewSkyLight = NewObject<USkyLightComponent>(PreviewReflectionActor, TEXT("InventoryPreviewSkyLight"));
+			if (PreviewSkyLight)
+			{
+				PreviewReflectionActor->AddInstanceComponent(PreviewSkyLight);
+				PreviewSkyLight->SetupAttachment(ReflectionRoot);
+				PreviewSkyLight->SetMobility(EComponentMobility::Movable);
+				PreviewSkyLight->SourceType = SLS_SpecifiedCubemap;
+				PreviewSkyLight->SetCubemap(PreviewReflectionCubemap);
+				PreviewSkyLight->SetIntensity(0.6f);
+				PreviewSkyLight->SetLightColor(FLinearColor::White);
+				PreviewSkyLight->RegisterComponent();
+			}
+
+			PreviewReflectionCapture = NewObject<USphereReflectionCaptureComponent>(PreviewReflectionActor, TEXT("InventoryPreviewReflectionCapture"));
+			if (PreviewReflectionCapture)
+			{
+				PreviewReflectionActor->AddInstanceComponent(PreviewReflectionCapture);
+				PreviewReflectionCapture->SetupAttachment(ReflectionRoot);
+				PreviewReflectionCapture->SetMobility(EComponentMobility::Static);
+				PreviewReflectionCapture->ReflectionSourceType = EReflectionSourceType::SpecifiedCubemap;
+				PreviewReflectionCapture->Cubemap = PreviewReflectionCubemap;
+				PreviewReflectionCapture->Brightness = 1.0f;
+				PreviewReflectionCapture->InfluenceRadius = 3000.0f;
+				PreviewReflectionCapture->RegisterComponent();
+				PreviewReflectionCapture->MarkDirtyForRecaptureOrUpload();
+			}
+		}
+	}
+
 	for (int32 i = 0; i < MaxPreviewSlots; ++i)
 	{
 		UTextureRenderTarget2D* RT = NewObject<UTextureRenderTarget2D>(this, *FString::Printf(TEXT("PreviewRT_%d"), i));
@@ -340,6 +401,14 @@ void UInventoryWidget::InitializePreviewSystem()
 
 void UInventoryWidget::ShutdownPreviewSystem()
 {
+	if (PreviewReflectionActor && IsValid(PreviewReflectionActor))
+	{
+		PreviewReflectionActor->Destroy();
+	}
+	PreviewReflectionActor = nullptr;
+	PreviewReflectionCapture = nullptr;
+	PreviewSkyLight = nullptr;
+
 	for (AActor* Actor : PreviewActors)
 	{
 		if (Actor && Actor->IsValidLowLevel())
@@ -430,7 +499,10 @@ void UInventoryWidget::UpdateSlotPreview(int32 SlotIndex, const UItemData* ItemD
 				Capture->ShowFlags.SetAtmosphere(false);
 				Capture->ShowFlags.SetCloud(false);
 				Capture->ShowFlags.SetFog(false);
-				Capture->ShowFlags.SetSkyLighting(false);
+				Capture->ShowFlags.SetSkyLighting(true);
+				// Metallic materials (such as the radio screw's ORM setup) need the
+				// reflection environment available in the inventory scene capture.
+				Capture->ShowFlags.SetReflectionEnvironment(true);
 				Capture->ShowFlags.SetVolumetricFog(false);
 				Capture->bCaptureEveryFrame = true;
 				Capture->bCaptureOnMovement = false;
@@ -471,6 +543,15 @@ void UInventoryWidget::UpdateSlotPreview(int32 SlotIndex, const UItemData* ItemD
 				MeshComp->SetHiddenInGame(true, false);
 				MeshComp->SetStaticMesh(nullptr);
 				SkeletalMeshComp->SetSkeletalMesh(ItemData->InspectSkeletalMesh);
+				SkeletalMeshComp->ClearMorphTargets();
+				for (const FItemPreviewMorphTarget& PreviewMorph : ItemData->InspectMorphTargets)
+				{
+					if (!PreviewMorph.MorphTargetName.IsNone()
+						&& ItemData->InspectSkeletalMesh->FindMorphTarget(PreviewMorph.MorphTargetName))
+					{
+						SkeletalMeshComp->SetMorphTarget(PreviewMorph.MorphTargetName, PreviewMorph.Value);
+					}
+				}
 				SkeletalMeshComp->EmptyOverrideMaterials();
 				for (int32 MaterialIndex = 0; MaterialIndex < ItemData->InspectMaterialOverrides.Num(); ++MaterialIndex)
 				{
@@ -536,7 +617,6 @@ void UInventoryWidget::UpdateSlotPreview(int32 SlotIndex, const UItemData* ItemD
 				Capture->SetRelativeRotation((-CameraOffset).Rotation());
 				PreviewCaptureBaseLocations[SlotIndex] = Capture->GetRelativeLocation();
 			}
-			Capture->CaptureScene();
 		}
 
 	}
@@ -575,6 +655,7 @@ void UInventoryWidget::RotatePreviews(float DeltaTime)
 			}
 		}
 	}
+
 }
 
 void UInventoryWidget::BindInventory(UInventoryComponent* InInventory)
@@ -601,7 +682,7 @@ void UInventoryWidget::BindInventory(UInventoryComponent* InInventory)
 
 void UInventoryWidget::Open()
 {
-	UE_LOG(LogTemp, Warning, TEXT("InventoryWidget: Open chamado"));
+
 
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	OnInventoryOpened();
@@ -670,7 +751,7 @@ void UInventoryWidget::HandleEquippedChanged(int32 EquippedInstanceId)
 
 void UInventoryWidget::RebuildItemList()
 {
-	UE_LOG(LogTemp, Warning, TEXT("InventoryWidget: RebuildItemList | ItemsWrapBox = %d | Inventory = %d | itens = %d"), ItemsWrapBox ? 1 : 0, Inventory ? 1 : 0, Inventory ? Inventory->GetItems().Num() : -1);
+
 
 	if (!ItemsWrapBox || !Inventory) return;
 
@@ -703,7 +784,7 @@ void UInventoryWidget::RebuildItemList()
 	UpdateSelectionVisual(Inventory ? Inventory->GetSelectedIndex() : INDEX_NONE);
 	UpdateSelectedItemPreview(Inventory ? Inventory->GetSelectedIndex() : INDEX_NONE);
 
-	UE_LOG(LogTemp, Warning, TEXT("InventoryWidget: lista montada | filhos = %d | visibilidade = %d | no viewport = %d"), ItemsWrapBox->GetChildrenCount(), static_cast<int32>(GetVisibility()), IsInViewport() ? 1 : 0);
+
 
 	OnItemsRefreshed();
 }

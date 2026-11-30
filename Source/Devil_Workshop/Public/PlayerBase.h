@@ -25,7 +25,7 @@ class UMaterialInstanceDynamic;
 class USceneCaptureComponent2D;
 class URepairableComponent;
 class UTaskListWidget;
-class UPrologueCompletedWidget;
+class UOutcomeScreenWidget;
 class UCorridorReticleWidget;
 class AMonsterBase;
 class USoundBase;
@@ -68,7 +68,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Player")
 	void StartCameraFocus(AActor* FocusActor);
 	void StartMonsterReveal(AMonsterBase* Monster);
-	void ClosePursuitDoor(AActor* DoorActor, USoundBase* DoorSound);
+	void TriggerCorridorGameOver();
+	void ClosePursuitDoor(AActor* DoorActor, USoundBase* DoorCloseSound, USoundBase* DoorOpenSound);
 	void CheckMonsterProximityToCabinets(const FVector& MonsterLocation);
 
 	UFUNCTION(BlueprintCallable, Category = "Player")
@@ -304,6 +305,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Corridor|Encontro", meta = (ClampMin = "1.0"))
 	float MonsterRevealDuration = 1.25f;
 
+	UPROPERTY(EditAnywhere, Category = "Corridor|Interaction", meta = (ClampMin = "1.0"))
+	float CorridorDoorInteractionRange = 250.0f;
+
 	UPROPERTY(EditAnywhere, Category = "Corridor|Perigos", meta = (ClampMin = "1.0"))
 	float CabinetFallTriggerDistance = 220.0f;
 
@@ -342,6 +346,7 @@ public:
 	DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPlayerUsedSecurityCamera, AActor*, CameraActor);
 	DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPlayerClosedDoor, AActor*, DoorActor);
 	DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnPlayerMadeNoise, const FNoiseEvent&, NoiseEvent);
+	DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWorkshopAreaTransitionStarted, AActor*, DestinationArea);
 
 	UPROPERTY(BlueprintAssignable, Category = "Monsters")
 	FOnPlayerUsedSecurityCamera OnPlayerUsedSecurityCamera;
@@ -351,6 +356,9 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Monsters")
 	FOnPlayerMadeNoise OnPlayerMadeNoise;
+
+	UPROPERTY(BlueprintAssignable, Category = "Workshop|Events")
+	FOnWorkshopAreaTransitionStarted OnWorkshopAreaTransitionStarted;
 
 protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Timelines")
@@ -398,8 +406,11 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UTaskListWidget> TaskListWidget;
 
-	UPROPERTY()
-	TObjectPtr<UPrologueCompletedWidget> PrologueCompletedWidget;
+	UPROPERTY(Transient)
+	TObjectPtr<UOutcomeScreenWidget> OutcomeScreenWidget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> ActivePauseMenuWidget;
 
 	TWeakObjectPtr<URepairableComponent> RepairableCompletionDelegateSource;
 
@@ -408,12 +419,8 @@ protected:
 
 	bool bTaskListOpen = false;
 	bool bIgnoreGoBackUntilReleased = false;
+	bool bPauseMenuOpen = false;
 	bool bPrologueCompletionStarted = false;
-	bool bPrologueFadeActive = false;
-	float PrologueFadeElapsed = 0.0f;
-	float PrologueFadeDuration = 2.0f;
-	float PrologueTextFadeDelay = 0.8f;
-	float PrologueTextFadeDuration = 0.6f;
 
 	double LastInventoryScrollTime = -1000.0;
 
@@ -425,11 +432,14 @@ protected:
 	FRotator StartRotation = FRotator::ZeroRotator;
 	FRotator TargetRotation = FRotator::ZeroRotator;
 	FRotator StartCameraWorldRotation = FRotator::ZeroRotator;
-	int32 CameraMoveDebugId = 0;
 	FRotator PendingLookOffset = FRotator::ZeroRotator;
 	bool bRestoreLookOffsetOnMoveFinished = false;
 	TArray<FRotator> PositionLookHistory;
 	bool bIsInCorridor = false;
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, ECollisionResponse> ClickablePawnCollisionResponses;
+	bool bCorridorGameOver = false;
+	FTimerHandle GameOverOpenLevelTimerHandle;
+	FTimerHandle VictoryOpenLevelTimerHandle;
 	bool bChangeCorridorModeAfterMove = false;
 	bool bPendingCorridorMode = false;
 	bool bIgnoreNextCorridorMouseDelta = false;
@@ -457,6 +467,12 @@ protected:
 	bool bCabinetDoorOpen = false;
 	TWeakObjectPtr<AMonsterBase> PendingCorridorRevealMonster;
 	TWeakObjectPtr<AActor> PursuitDoorToClose;
+	TWeakObjectPtr<AActor> PursuitDoorActor;
+	FVector PursuitDoorOpenLocation = FVector::ZeroVector;
+	FRotator PursuitDoorOpenRotation = FRotator::ZeroRotator;
+	FVector PursuitDoorOpenScale = FVector::OneVector;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> PursuitDoorOpenSound;
 	FVector PursuitDoorPivot = FVector::ZeroVector;
 	FVector PursuitDoorStartLocation = FVector::ZeroVector;
 	FVector PursuitDoorTargetLocation = FVector::ZeroVector;
@@ -465,6 +481,10 @@ protected:
 	float PursuitDoorCloseElapsed = 0.0f;
 	float PursuitDoorCloseDuration = 0.7f;
 	bool bPursuitDoorClosing = false;
+	bool bPursuitDoorClosedByChase = false;
+	bool bPursuitDoorRecoveryLocked = false;
+	float PursuitDoorRecoveryDelay = 20.0f;
+	FTimerHandle PursuitDoorRecoveryTimerHandle;
 	bool bMonsterDoorHitsPending = false;
 	int32 MonsterDoorHitsRemaining = 0;
 	FVector MonsterDoorHitLocation = FVector::ZeroVector;
@@ -549,11 +569,14 @@ protected:
 	void UpdateCorridorHazards(float DeltaTime);
 	void UpdatePursuitDoor(float DeltaTime);
 	void ToggleCabinetDoor(AActor* DoorActor);
+	void UnlockPursuitDoor();
 	void TryStartMonsterDoorHits();
 	void PlayMonsterDoorHit();
 	void SetCorridorCrouched(bool bCrouched);
 	void UpdateCorridorReticle();
 	bool IsCorridorInteractable(AActor* Actor) const;
+	void NotifyChargersCorridorChaseStarted(AMonsterBase* Monster);
+	void SetWorkshopClickablePawnCollisionIgnored(bool bIgnore);
 	void SetCorridorMode(bool bEnable);
 	bool TryUseCorridorDoor(AActor* DoorActor);
 

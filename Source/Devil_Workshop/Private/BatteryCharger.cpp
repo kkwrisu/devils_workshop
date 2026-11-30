@@ -10,6 +10,7 @@
 #include "ItemData.h"
 #include "PlayerBase.h"
 #include "Monster/MonsterBase.h"
+#include "WorkshopFlickerComponent.h"
 #include "Perception/AISense_Hearing.h"
 #include "Engine/TargetPoint.h"
 
@@ -87,7 +88,7 @@ bool ABatteryCharger::UseItem_Implementation(const FInventoryItem& Item, AActor*
 			LoopAudio->bAllowSpatialization = true;
 			// Loop even when the assigned asset is a one-shot Sound Wave.
 			LoopAudio->OnAudioFinishedNative.AddUObject(this, &ABatteryCharger::HandleChargingAudioFinished);
-			UE_LOG(LogTemp, Log, TEXT("BatteryCharger '%s': charging audio started as 3D spatial sound"), *GetName());
+
 		}
 	}
 
@@ -95,7 +96,7 @@ bool ABatteryCharger::UseItem_Implementation(const FInventoryItem& Item, AActor*
 	OnChargeStarted.Broadcast();
 	ReportHearingNoise(FName("BatteryCharging"), ChargingNoiseLoudness, ChargingNoiseRange);
 
-	UE_LOG(LogTemp, Warning, TEXT("Carregador '%s': carregando '%s' por %.1f s"), *GetName(), *Item.Data->GetName(), ChargeDuration);
+
 
 	// true = o jogador perde a bateria do inventario (ela fica dentro do carregador)
 	return true;
@@ -107,13 +108,42 @@ void ABatteryCharger::HandlePlayerCorridorChanged(APlayerBase* Player, bool bEnt
 
 	if (!bEnteredCorridor)
 	{
+		SetCorridorLightsFlickering(false);
 		if (AMonsterBase* Monster = CorridorMonster.Get())
 		{
 			Monster->Destroy();
-			UE_LOG(LogTemp, Warning, TEXT("BatteryCharger '%s': player exited corridor; chase stopped"), *GetName());
+
 		}
 		CorridorMonster.Reset();
 	}
+}
+
+void ABatteryCharger::HandlePlayerCorridorChaseStarted(APlayerBase* Player, AMonsterBase* Monster)
+{
+	if (!Player || Player != EncounterPlayer.Get() || !IsValid(Monster) || Monster != CorridorMonster.Get()) return;
+	if (!Monster->IsCorridorChasing()) return;
+
+	SetCorridorLightsFlickering(true);
+
+}
+
+void ABatteryCharger::SetCorridorLightsFlickering(bool bEnabled)
+{
+	if (!GetWorld() || CorridorFlickerLightTag.IsNone()) return;
+
+	TArray<AActor*> TaggedLights;
+	UGameplayStatics::GetAllActorsWithTag(this, CorridorFlickerLightTag, TaggedLights);
+	for (AActor* LightActor : TaggedLights)
+	{
+		if (!IsValid(LightActor)) continue;
+		if (UWorkshopFlickerComponent* Flicker = LightActor->FindComponentByClass<UWorkshopFlickerComponent>())
+		{
+			if (bEnabled) Flicker->StartFlickerUntilStoppedWithInterval(0.38f, 0.85f);
+			else Flicker->StopFlicker();
+		}
+	}
+
+
 }
 
 bool ABatteryCharger::IsPursuingPlayer(const APlayerBase* Player) const
@@ -126,9 +156,7 @@ void ABatteryCharger::HandlePlayerExitingThroughDoor(APlayerBase* Player, AActor
 {
 	if (!IsValid(Player) || !IsValid(DoorActor)) return;
 	const bool bPursuitActive = IsPursuingPlayer(Player);
-	UE_LOG(LogTemp, Warning,
-		TEXT("BatteryCharger '%s': jogador tentando sair pela porta '%s' durante perseguição=%d"),
-		*GetName(), *DoorActor->GetActorNameOrLabel(), bPursuitActive);
+
 	if (!bPursuitActive) return;
 	if (AMonsterBase* Monster = CorridorMonster.Get())
 	{
@@ -152,19 +180,19 @@ void ABatteryCharger::HandlePlayerExitingThroughDoor(APlayerBase* Player, AActor
 		}
 	}
 
-	Player->ClosePursuitDoor(PhysicalDoor, PursuitDoorCloseSound);
+	Player->ClosePursuitDoor(PhysicalDoor, PursuitDoorCloseSound, PursuitDoorOpenSound);
 }
 
 void ABatteryCharger::SpawnCorridorMonster(APlayerBase* Player)
 {
 	if (!IsValid(Player) || !Player->IsInCorridor())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("BatteryCharger '%s': player must be in the corridor when collecting the charged battery"), *GetName());
+
 		return;
 	}
 	if (!CorridorMonsterClass)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BatteryCharger '%s': CorridorMonsterClass is not configured"), *GetName());
+
 		return;
 	}
 
@@ -172,7 +200,7 @@ void ABatteryCharger::SpawnCorridorMonster(APlayerBase* Player)
 	UGameplayStatics::GetAllActorsWithTag(this, MonsterSpawnPointTag, SpawnPoints);
 	if (SpawnPoints.IsEmpty())
 	{
-		UE_LOG(LogTemp, Error, TEXT("BatteryCharger '%s': no spawn point with tag '%s' in level"), *GetName(), *MonsterSpawnPointTag.ToString());
+
 		return;
 	}
 
@@ -182,7 +210,7 @@ void ABatteryCharger::SpawnCorridorMonster(APlayerBase* Player)
 		CorridorMonsterClass, SpawnPoints[0]->GetActorTransform(), SpawnParams);
 	if (!SpawnedMonster)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BatteryCharger '%s': failed to spawn monster"), *GetName());
+
 		return;
 	}
 
@@ -196,10 +224,11 @@ void ABatteryCharger::SpawnCorridorMonster(APlayerBase* Player)
 			this, MonsterArrivalSound, SpawnedMonster->GetActorLocation(), 1.0f, 1.0f, 0.0f, AudioAttenuation);
 	}
 	Player->StartMonsterReveal(SpawnedMonster);
-	UE_LOG(LogTemp, Warning, TEXT("BatteryCharger '%s': monster '%s' spawned after charged battery pickup"), *GetName(), *SpawnedMonster->GetName());
+
 }
 void ABatteryCharger::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	SetCorridorLightsFlickering(false);
 	if (AMonsterBase* Monster = CorridorMonster.Get())
 	{
 		Monster->Destroy();
@@ -250,7 +279,7 @@ void ABatteryCharger::FinishCharging()
 
 	OnChargeCompleted.Broadcast();
 
-	UE_LOG(LogTemp, Warning, TEXT("Carregador '%s': carga completa"), *GetName());
+
 }
 
 void ABatteryCharger::HandleChargingAudioFinished(UAudioComponent* FinishedComponent)
@@ -283,7 +312,7 @@ bool ABatteryCharger::TryCollect(APlayerBase* Player)
 		SpawnCorridorMonster(Player);
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("Carregador '%s': bateria carregada devolvida ao jogador"), *GetName());
+
 	return true;
 }
 
